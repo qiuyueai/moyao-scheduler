@@ -289,6 +289,117 @@ cmd_snapshot() {
     echo '{"ok":true}'
 }
 
+# 功率 / 续航 / 芯片估算（只用放电样本，避免充电时把"流入功率"当成"整机功耗"）
+cmd_power() {
+    _f=$MY_DATA/data/$(date +%Y%m%d).log
+    if [ ! -f "$_f" ]; then echo '{"ok":false,"err":"no_data"}'; return 1; fi
+
+    # 当前样本
+    _cur=$(awk '
+        /^#/ || NF < 20 { next }
+        { ts=$1; soc=$2; curr=$3; volt=$4; pwr=$5; temp=$6; status=$7; scr=$8; cpu=$10; gpu=$12 }
+        END {
+            if (ts == "") { print "0|0|0|0|0||0|0|0"; exit }
+            printf "%s|%.0f|%.0f|%.0f|%.0f|%s|%.0f|%.0f|%.0f\n", ts, soc, curr, volt, pwr, status, temp, cpu, gpu
+        }
+    ' "$_f" 2>/dev/null)
+    _ts=$(printf '%s' "$_cur" | cut -d'|' -f1)
+    _soc=$(printf '%s' "$_cur" | cut -d'|' -f2)
+    _curr=$(printf '%s' "$_cur" | cut -d'|' -f3)
+    _volt=$(printf '%s' "$_cur" | cut -d'|' -f4)
+    _pwr=$(printf '%s' "$_cur" | cut -d'|' -f5)
+    _status=$(printf '%s' "$_cur" | cut -d'|' -f6)
+    _temp=$(printf '%s' "$_cur" | cut -d'|' -f7)
+    _cpu=$(printf '%s' "$_cur" | cut -d'|' -f8)
+    _gpu=$(printf '%s' "$_cur" | cut -d'|' -f9)
+
+    # 放电样本分位（排除充电/满电）
+    _stat=$(awk '
+        /^#/ || NF < 20 { next }
+        {
+            st=$7; p=$5
+            if (st ~ /Charging|Full|Not charging/) next
+            if (p < 0) p = -p
+            if (p <= 0) next
+            a[++n] = p
+            sp += p
+            if ($8 > 0) { sa[++sn] = p }
+            if ($8 == 0) { da[++dn] = p }
+        }
+        function q(arr, m, qq,   i,j,tmp,k) {
+            if (m <= 0) return -1
+            for (i = 2; i <= m; i++) { tmp = arr[i]; for (j = i-1; j >= 1 && arr[j] > tmp; j--) arr[j+1] = arr[j]; arr[j+1] = tmp }
+            k = int(m * qq); if (k < 1) k = 1; if (k > m) k = m
+            return arr[k]
+        }
+        END {
+            if (n == 0) { print "-1|-1|-1|-1|-1|0|0|-1|-1"; exit }
+            med = q(a, n, 0.5)
+            p25 = q(a, n, 0.25)
+            p75 = q(a, n, 0.75)
+            smed = q(sa, sn, 0.5)
+            dmed = q(da, dn, 0.5)
+            printf "%.0f|%.0f|%.0f|%.0f|%.0f|%d|%d|%.0f|%.0f\n", med, p25, p75, (sp/n), n, sn, dn, smed, dmed
+        }
+    ' "$_f" 2>/dev/null)
+    _med=$(printf '%s' "$_stat" | cut -d'|' -f1)
+    _p25=$(printf '%s' "$_stat" | cut -d'|' -f2)
+    _p75=$(printf '%s' "$_stat" | cut -d'|' -f3)
+    _avg=$(printf '%s' "$_stat" | cut -d'|' -f4)
+    _n=$(printf '%s' "$_stat" | cut -d'|' -f5)
+    _smed=$(printf '%s' "$_stat" | cut -d'|' -f8)
+    _dmed=$(printf '%s' "$_stat" | cut -d'|' -f9)
+
+    # 电池剩余能量（Wh） = 电荷(Ah) × 电压(V)
+    _full=$(awk 'NR==1{for(i=1;i<=NF;i++) if($i=="full_uah"){print i; exit}}' "$_f" 2>/dev/null)
+    # 用当前采样里的 full（第 15 列）
+    _fulluah=$(awk '/^#/ || NF < 20 { next } { f=$15 } END { print f+0 }' "$_f" 2>/dev/null)
+    # 双电芯：full_uah 是两芯总容量、volt 是两芯总电压，直接相乘会把能量算成 2 倍。
+    # 用单芯标称电压 3.85V 估算（与厂商标称能量一致）。
+    _cells=$(awk '/^#/ || NF < 20 { next } { c=$25 } END { print (c+0>0?c+0:1) }' "$_f" 2>/dev/null)
+    _wh=$(awk -v f="$_fulluah" -v soc="$_soc" -v v="$_volt" -v cells="$_cells" 'BEGIN{
+        if (f <= 0 || soc <= 0) { print "0"; exit }
+        ah = f / 1000000.0 * (soc / 100.0)
+        # 单芯电压：优先用当前电压/电芯数，但夹在 3.6~4.45V 之间；否则用标称 3.85
+        # 用单芯标称电压（当前电压接近满电时会高估 ~14%）
+        vc = 3.85
+        printf "%.2f", ah * vc
+    }' 2>/dev/null)
+
+    _avail=""
+    _alo=""
+    _ahi=""
+    _chip=""
+    _chipok=false
+    if [ "$_med" -gt 0 ] 2>/dev/null; then
+        _avail=$(awk -v wh="$_wh" -v p="$_med" 'BEGIN{ if (p<=0){print 0; exit} printf "%.1f", wh/(p/1000000.0) }')
+        _ahi=$(awk -v wh="$_wh" -v p="$_p25" 'BEGIN{ if (p<=0){print 0; exit} printf "%.1f", wh/(p/1000000.0) }')
+        _alo=$(awk -v wh="$_wh" -v p="$_p75" 'BEGIN{ if (p<=0){print 0; exit} printf "%.1f", wh/(p/1000000.0) }')
+        # 芯片估算：放电时 = 整机功率 - 熄屏基线；充电时无意义
+        if [ "$_dmed" -gt 0 ] 2>/dev/null; then
+            _chip=$((_med - _dmed))
+            [ "$_chip" -lt 0 ] && _chip=$_med
+            _chipok=true
+        fi
+    fi
+
+    _charging=false
+    case "$_status" in *Charging*) _charging=true ;; esac
+    _pwr_in=0
+    _pwr_out=0
+    if [ "$_charging" = "true" ]; then _pwr_in=$_pwr; else _pwr_out=$(awk -v p="$_pwr" 'BEGIN{ if(p<0)p=-p; print p }'); fi
+
+    printf '{"ok":true,"ts":%s,"soc":%s,"volt_uv":%s,"curr_ua":%s,"status":"%s","temp_dc":%s,"cpu_khz":%s,"gpu_khz":%s,\n' \
+        "${_ts:-0}" "${_soc:-0}" "${_volt:-0}" "${_curr:-0}" "$(json_esc "$_status")" "${_temp:-0}" "${_cpu:-0}" "${_gpu:-0}"
+    printf '"charging":%s,"pwr_in_uw":%s,"pwr_out_uw":%s,"energy_wh":%s,"cells":%s,"nominal_wh":%s,\n' \
+        "$_charging" "${_pwr_in:-0}" "${_pwr_out:-0}" "${_wh:-0}" "${_cells:-1}" \
+        "$(awk -v f="$_fulluah" 'BEGIN{ printf "%.2f", f/1000000.0*3.85 }' 2>/dev/null)"
+    printf '"dischg":{"samples":%s,"median_uw":%s,"p25_uw":%s,"p75_uw":%s,"avg_uw":%s,"screen_median_uw":%s,"idle_median_uw":%s},\n' \
+        "${_n:-0}" "${_med:--1}" "${_p25:--1}" "${_p75:--1}" "${_avg:--1}" "${_smed:--1}" "${_dmed:--1}"
+    printf '"avail_h":%s,"avail_h_lo":%s,"avail_h_hi":%s,"chip_est_uw":%s,"chip_valid":%s}\n' \
+        "${_avail:-null}" "${_alo:-null}" "${_ahi:-null}" "${_chip:-null}" "$_chipok"
+}
+
 case "$1" in
     status)   shift; cmd_status "$@" ;;
     series)   shift; cmd_series "$@" ;;
@@ -316,6 +427,7 @@ case "$1" in
         [ "$1" = "now" ] && sh "$MODDIR/collect.sh" once ;;
     daemon)   shift; cmd_daemon "$@" ;;
     diag)     cmd_diag ;;
+    power)    cmd_power ;;
     snapshot) cmd_snapshot ;;
     export)   shift; cmd_export "$@" ;;
     devinfo)  printf '{%s}' "$(cmd_devinfo)" ;;
