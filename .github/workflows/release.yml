@@ -21,6 +21,12 @@ jobs:
             bash -n "$f"
             if command -v shellcheck >/dev/null; then shellcheck -S error "$f" || true; fi
           done
+      - name: 算法单元测试
+        run: |
+          node tools/test_algo.js
+      - name: 结构校验
+        run: |
+          python tools/check.py --root .
       - name: 打包模块
         run: |
           python tools/package.py --src . --out "dist/moyao-scheduler-${GITHUB_REF_NAME}.zip"
