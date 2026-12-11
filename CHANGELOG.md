@@ -1,5 +1,44 @@
 # 更新日志
 
+## v1.5.0
+
+**设备印象 + 使用学习 + AI 调优 + GPU 控制 + WebUI 流畅度**。
+
+### 新增
+- **设备印象**（`scripts/profile.sh`）
+  - 硬件画像：机型 / Android / SoC / CPU 拓扑 / 内存 / GPU 型号与档位数 / 电池满充与设计容量 / SOH / 循环
+  - 使用画像：按天聚合采样数、时长、平均与峰值功率、平均与最高温度、CPU/GPU 平均频率、亮屏占比、高温占比
+  - 输出 `data/profile.json`，WebUI「更多」页顶部展示
+- **每日学习**：`profile.sh learn` 采集当天画像到 `data/learn/YYYYMMDD.json`，进度按 7 天计算
+- **本地调优算法**（`profile.sh propose`）
+  - 依据近 7 天日均功率 / 温度 / 高温占比 / GPU 频率给出 CPU 三簇百分比与 GPU 上下限
+  - 规则：日均功率低且温度温和 → 日常档再省 5%；功率偏高或高温多 → 提 5% 保流畅
+  - 输出 `data/proposal.json`，`profile.sh apply` 一键写入 CPU + GPU
+- **AI 调优**（`ai.sh ask-profile`）
+  - 把设备印象 + 7 天画像 + 当前建议 + 可用频点打包成上下文
+  - 模型只输出一行 JSON（`policy0_pct` / `policy4_pct` / `policy7_pct` / `gpu_min_mhz` / `gpu_max_mhz` / `reason`），解析后直接可应用
+- **GPU 控制**（`sched.sh gpu`）
+  - 读取 `kgsl-3d0` 的型号、调速器、当前/下限/上限频率、负载、10 档可用频率
+  - `gpu mode powersave|balance|performance|fast`、`gpu set min|max <MHz>`，写入后读回校验
+  - WebUI 调度页新增 GPU 卡片（档位按钮 + 上下限选择）
+- **WebUI 流畅度**
+  - 首页轮询改为**签名比对**：只有电量/功率/温度明显变化才重绘，不再每 5s 重建 DOM
+  - `renderView` 用 `requestAnimationFrame` 合并同帧多次渲染
+  - 卡片加 `contain: content`，减少重排
+  - 滚动期间暂停自动重绘（400ms 静默后恢复）
+- **数据可信度面板**：采样完整度 / 时间跨度 / 温度合规 / 电流稳定 / 标定轮次 / 容量一致 / 证据链 七因子加权，WebUI 首页可见
+
+### 修复
+- 采样日志实际为**空格分隔**（表头写的是 tsv），`profile.sh` 按 TAB 解析导致统计恒为 0，已改正列序
+- 温度字段是分度值（310 = 31.0℃），高温判定误用 45 阈值导致 `hot_pct` 恒 100%，已按 ℃ 换算
+- GPU 频率列混用 Hz/kHz，已按数量级归一为 MHz
+
+### 说明
+- 学习满 7 天前也会给出方案（基于已有天数），天数越多越稳
+- AI 调优需在终端配置 Key：`ctl.sh ai key <你的key>`
+
+---
+
 ## v1.4.0
 
 **调度系统重做**：三档场景调度 + 应用扫描分类 + 云控冻结 + 选择性冻结。
