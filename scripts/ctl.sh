@@ -85,7 +85,11 @@ cmd_series() {
         b=int((ts-from)/bucket)
         cnt[b]++
         sum_soc[b]+=$2; sum_curr[b]+=$3; sum_pwr[b]+=$5; sum_temp[b]+=$6
-        sum_cpu[b]+=$10; sum_gpu[b]+=$12; sum_volt[b]+=$4
+        _g=$12+0; if(_g>1000000) _g=_g/1000
+        # $7 是 status：Charging/Full 记为 1，用于图上画"接电"色带
+        if ($7 ~ /Charging|Full/) { sum_chg[b]+=1 } else { sum_chg[b]+=0 }
+        sum_cpu[b]+=$10; sum_gpu[b]+=_g; sum_volt[b]+=$4
+        sum_gl[b]+=$13; sum_mem[b]+=$23; sum_scr[b]+=$8; sum_bri[b]+=$9
         tsb[b]=ts
         if(!(b in seen)){ seen[b]=1; order[++k]=b }
     }
@@ -93,13 +97,25 @@ cmd_series() {
         for(i=1;i<=k;i++) for(j=i+1;j<=k;j++) if(order[j]<order[i]){ x=order[i]; order[i]=order[j]; order[j]=x }
         for(i=1;i<=k;i++){
             b=order[i]
-            printf "%s[%d,%.0f,%.0f,%.0f,%.1f,%.0f,%.0f,%.3f]", (i>1?",":""), tsb[b], \
+            printf "%s[%d,%.0f,%.0f,%.0f,%.1f,%.0f,%.0f,%.3f,%.0f,%.1f,%d,%d,%d]", (i>1?",":""), tsb[b], \
                 (cnt[b]>0?sum_soc[b]/cnt[b]:0), (cnt[b]>0?sum_curr[b]/cnt[b]/1000:0), \
                 (cnt[b]>0?sum_pwr[b]/cnt[b]/1000:0), (cnt[b]>0?sum_temp[b]/cnt[b]/10:0), \
                 (cnt[b]>0?sum_cpu[b]/cnt[b]/1000:0), (cnt[b]>0?sum_gpu[b]/cnt[b]/1000:0), \
-                (cnt[b]>0?sum_volt[b]/cnt[b]/1000000:0)
+                (cnt[b]>0?sum_volt[b]/cnt[b]/1000000:0), \
+                (cnt[b]>0?sum_gl[b]/cnt[b]:0), (cnt[b]>0?sum_mem[b]/cnt[b]/1048576:0), \
+                (cnt[b]>0 && sum_scr[b]/cnt[b] > 0.5 ? 1 : 0), (cnt[b]>0?sum_bri[b]/cnt[b]:0), \
+                (cnt[b]>0 && sum_chg[b] > cnt[b]*0.5 ? 1 : 0)
         }
     }' "$MY_DATA_DIR"/20*.log
+    printf '],"apps":['
+    # 前台应用时间线（只取本时段内的切换点）
+    if [ -f "$MY_DATA/fg.log" ]; then
+        awk -v from="$_from" -F'|' '
+            $1+0 >= from {
+                if ($2 != last) { printf "%s{\"ts\":%s,\"pkg\":\"%s\"}", (n++?",":""), $1, $2; last=$2 }
+            }
+        ' "$MY_DATA/fg.log" 2>/dev/null
+    fi
     printf ']}\n'
 }
 
@@ -145,8 +161,32 @@ cmd_chip() {
 
 # ---------------- devinfo ----------------
 cmd_devinfo() {
-    [ -f "$MY_DATA/device.prop" ] || return 0
-    awk -F= 'NF==2{gsub(/"/,"",$2); printf "%s\"%s\":\"%s\"", (n++?",":""), $1, $2}' "$MY_DATA/device.prop"
+    # 动态字段优先：机型/品牌/SoC 每次都重新算，避免 device.prop 里的静态值过时
+    _dv_model=$(getprop ro.product.model 2>/dev/null)
+    [ -z "$_dv_model" ] && _dv_model=$(getprop ro.product.device 2>/dev/null)
+    _dv_brand=$(getprop ro.product.brand 2>/dev/null)
+    [ -z "$_dv_brand" ] && _dv_brand=$(getprop ro.product.manufacturer 2>/dev/null)
+    _dv_soc=$(soc_family 2>/dev/null)
+    _dv_name=$(device_name 2>/dev/null)
+    [ -z "$_dv_name" ] && _dv_name="$_dv_brand $_dv_model"
+
+    printf '"model":"%s","brand":"%s","device":"%s","soc_hint":"%s"' \
+        "$(json_esc "$_dv_model")" "$(json_esc "$_dv_brand")" \
+        "$(json_esc "$_dv_name")" "$(json_esc "$_dv_soc")"
+
+    # 其余来自 device.prop（跳过上面已给的、以及旧的 soc_hint）
+    if [ -f "$MY_DATA/device.prop" ]; then
+        awk -F= 'NF==2{
+            k=$1; v=$2; gsub(/"/,"",v)
+            if (k=="soc_hint"||k=="model"||k=="brand"||k=="device") next
+            printf ",\"%s\":\"%s\"", k, v
+        }' "$MY_DATA/device.prop" 2>/dev/null
+    fi
+
+    # 额外硬件信息
+    printf ',"cores":%s,"mem_kb":%s' \
+        "$(grep -c ^processor /proc/cpuinfo 2>/dev/null || echo 0)" \
+        "$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
 }
 
 # ---------------- daemon ----------------
@@ -356,15 +396,17 @@ cmd_power() {
     _fulluah=$(awk '/^#/ || NF < 20 { next } { f=$15 } END { print f+0 }' "$_f" 2>/dev/null)
     # 双电芯：full_uah 是两芯总容量、volt 是两芯总电压，直接相乘会把能量算成 2 倍。
     # 用单芯标称电压 3.85V 估算（与厂商标称能量一致）。
-    _cells=$(awk '/^#/ || NF < 20 { next } { c=$25 } END { print (c+0>0?c+0:1) }' "$_f" 2>/dev/null)
-    _wh=$(awk -v f="$_fulluah" -v soc="$_soc" -v v="$_volt" -v cells="$_cells" 'BEGIN{
+    _cells=$(detect_cells 2>/dev/null)
+    [ -z "$_cells" ] && _cells=1
+    # 采样记录里的 cells 与自动识别不一致时，以自动/手动识别为准
+    _enuwh=$(awk '/^#/ || NF < 20 { next } { e=$18 } END { print e+0 }' "$_f" 2>/dev/null)
+    # energy_wh = 当前"剩余"能量（容量 × 单芯标称电压），不是累计放电量
+    _wh=$(awk -v f="$_fulluah" -v soc="$_soc" 'BEGIN{
         if (f <= 0 || soc <= 0) { print "0"; exit }
-        ah = f / 1000000.0 * (soc / 100.0)
-        # 单芯电压：优先用当前电压/电芯数，但夹在 3.6~4.45V 之间；否则用标称 3.85
-        # 用单芯标称电压（当前电压接近满电时会高估 ~14%）
-        vc = 3.85
-        printf "%.2f", ah * vc
+        printf "%.2f", (f/1000000.0*(soc/100.0))*3.85
     }' 2>/dev/null)
+    # 累计放电能量单独输出
+    _enwh_total=$(awk -v e="$_enuwh" 'BEGIN{ printf "%.2f", e/1000000.0 }' 2>/dev/null)
 
     _avail=""
     _alo=""
@@ -384,16 +426,28 @@ cmd_power() {
     fi
 
     _charging=false
-    case "$_status" in *Charging*) _charging=true ;; esac
+    case "$_status" in *Charging*|*Full*) _charging=true ;; esac
+    # 功率取绝对值：充电瞬间电流可能为负，避免 UI 显示 -0.07W
+    _pwr_abs=$(awk -v p="$_pwr" 'BEGIN{ if(p<0)p=-p; print p }')
     _pwr_in=0
     _pwr_out=0
-    if [ "$_charging" = "true" ]; then _pwr_in=$_pwr; else _pwr_out=$(awk -v p="$_pwr" 'BEGIN{ if(p<0)p=-p; print p }'); fi
+    if [ "$_charging" = "true" ]; then
+        _pwr_in=$_pwr_abs
+    else
+        _pwr_out=$_pwr_abs
+    fi
 
     printf '{"ok":true,"ts":%s,"soc":%s,"volt_uv":%s,"curr_ua":%s,"status":"%s","temp_dc":%s,"cpu_khz":%s,"gpu_khz":%s,\n' \
         "${_ts:-0}" "${_soc:-0}" "${_volt:-0}" "${_curr:-0}" "$(json_esc "$_status")" "${_temp:-0}" "${_cpu:-0}" "${_gpu:-0}"
-    printf '"charging":%s,"pwr_in_uw":%s,"pwr_out_uw":%s,"energy_wh":%s,"cells":%s,"nominal_wh":%s,\n' \
-        "$_charging" "${_pwr_in:-0}" "${_pwr_out:-0}" "${_wh:-0}" "${_cells:-1}" \
+    _cv=$(( ${_volt:-0} / (${_cells:-1}) ))
+    _csrc=auto
+    case "$(cfg_get BATT_CELLS auto)" in 1|2|3) _csrc=manual ;; esac
+    _vok=true
+    cells_volt_ok "${_volt:-0}" "${_cells:-1}" || _vok=false
+    printf '"charging":%s,"pwr_in_uw":%s,"pwr_out_uw":%s,"energy_wh":%s,"cells":%s,"cells_source":"%s","nominal_wh":%s,\n' \
+        "$_charging" "${_pwr_in:-0}" "${_pwr_out:-0}" "${_wh:-0}" "${_cells:-1}" "$_csrc" \
         "$(awk -v f="$_fulluah" 'BEGIN{ printf "%.2f", f/1000000.0*3.85 }' 2>/dev/null)"
+    printf '"cell_volt_uv":%s,"volt_ok":%s,"en_wh_total":%s,\n' "$_cv" "$_vok" "${_enwh_total:-0}"
     printf '"dischg":{"samples":%s,"median_uw":%s,"p25_uw":%s,"p75_uw":%s,"avg_uw":%s,"screen_median_uw":%s,"idle_median_uw":%s},\n' \
         "${_n:-0}" "${_med:--1}" "${_p25:--1}" "${_p75:--1}" "${_avg:--1}" "${_smed:--1}" "${_dmed:--1}"
     printf '"avail_h":%s,"avail_h_lo":%s,"avail_h_hi":%s,"chip_est_uw":%s,"chip_valid":%s}\n' \
@@ -430,9 +484,17 @@ case "$1" in
     sample)
         shift
         [ "$1" = "now" ] && sh "$MODDIR/collect.sh" once ;;
+    httpd)   shift; sh "$MODDIR/httpd.sh" "$@" ;;
     daemon)   shift; cmd_daemon "$@" ;;
     diag)     cmd_diag ;;
     power)    cmd_power ;;
+    battery)  shift; sh "$MODDIR/battery.sh" "$@" ;;
+    rules)    shift; sh "$MODDIR/rules.sh" "$@" ;;
+    jank)     shift; sh "$MODDIR/jank.sh" "$@" ;;
+    integrity) shift; sh "$MODDIR/integrity.sh" "$@" ;;
+    selfcheck) shift; sh "$MODDIR/selfcheck.sh" "$@" ;;
+    verify)    shift; sh "$MODDIR/verify.sh" "$@" ;;
+    charge)   shift; sh "$MODDIR/charge.sh" "$@" ;;
     snapshot) cmd_snapshot ;;
     export)   shift; cmd_export "$@" ;;
     devinfo)  printf '{%s}' "$(cmd_devinfo)" ;;
