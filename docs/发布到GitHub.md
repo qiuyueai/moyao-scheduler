@@ -37,7 +37,7 @@ winget install --id Git.Git -e
 
 # 2. 到项目根目录，跑脚本
 cd C:\Users\Administrator\Downloads\模块\moyao-scheduler
-.\tools\publish.ps1 -User 你的GitHub用户名 -Repo moyao-scheduler
+.\tools\publish.ps1 -User qiuyueai -Repo moyao-scheduler
 ```
 
 不带 `-Token` 时脚本会：初始化仓库 → 首提交 → 打印剩下的两条 `git remote add` / `git push` 命令。
@@ -45,7 +45,7 @@ cd C:\Users\Administrator\Downloads\模块\moyao-scheduler
 带 Token 则全自动（建仓 + 推送）：
 
 ```powershell
-.\tools\publish.ps1 -User 你的用户名 -Repo moyao-scheduler -Token ghp_xxxxxxxx
+.\tools\publish.ps1 -User qiuyueai -Repo moyao-scheduler -Token ghp_xxxxxxxx
 ```
 
 Token 在 <https://github.com/settings/tokens> 生成，勾选 **repo** 即可（classic token），
@@ -66,7 +66,7 @@ cd moyao-scheduler
 git init -b main
 git add -A
 git commit -m "moyao-scheduler v1.3.0"
-git remote add origin https://github.com/<用户名>/moyao-scheduler.git
+git remote add origin https://github.com/qiuyueai/moyao-scheduler.git
 git push -u origin main
 ```
 
@@ -115,4 +115,4 @@ git ls-files | Select-String -Pattern 'dist/|dashboard|\.zip$'   # 应无输出
 - **About**：填描述 + Topics：`magisk-module` `kernelsu` `apatch` `android` `battery` `snapdragon` `energy`
 - **Releases**：每次 tag 自动出包，模块管理器可直接从 Release 安装
 - 若希望别人用「添加源」方式订阅：在 `update.json`（可选文件）里给出
-  `{"version":"v1.3.0","versionCode":130,"zipUrl":"https://github.com/<u>/<r>/releases/download/v1.3.0/moyao-scheduler-v1.3.0.zip"}`
+  `{"version":"v1.3.0","versionCode":130,"zipUrl":"https://github.com/qiuyueai/moyao-scheduler/releases/download/v1.3.0/moyao-scheduler-v1.3.0.zip"}`
