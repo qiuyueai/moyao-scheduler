@@ -1982,6 +1982,27 @@ function viewSched(){
       }
     } catch(e){}
 
+    // 压力测试（自选时长）
+    root.appendChild(card('压力测试', '峰值 / 温度墙 / 降频曲线',
+      h('div', { class:'small dim' }, '关闭温控限频后满载运行，结束后给出峰值频率、温度平台与降频分析。测试期间建议插电、息屏。'),
+      h('div', { class:'grid g4', style:'margin-top:10px' },
+        ...[3, 5, 8, 10, 15].map(min => h('button', { class:'btn', onclick: async (e) => {
+          e.target.disabled = true;
+          try {
+            const r = await ctlJson('stress detach ' + min + 'm 8');
+            toast(r && r.ok ? ('已启动 ' + min + ' 分钟压测') : '启动失败');
+          } catch(err){ toast('失败'); }
+          e.target.disabled = false;
+        } }, min + ' 分'))),
+      h('div', { class:'grid g2', style:'margin-top:8px' },
+        h('button', { class:'btn', onclick: async () => {
+          try { const r = await ctlJson('stress status'); toast(r && r.ok ? ('已跑完：峰值 ' + ((r.peak && r.peak.freq_khz) / 1000).toFixed(0) + 'MHz') : '还没有结果'); }
+          catch(e){ toast('读取失败'); }
+        } }, '查看结果'),
+        h('button', { class:'btn', onclick: async () => {
+          try { await ctlJson('stress stop'); toast('已停止'); } catch(e){ toast('失败'); }
+        } }, '停止'))));
+
     // 应用档位映射
     const maps = st.map || [];
     const mapCard = card('应用档位映射', maps.length + ' 条',
@@ -2188,6 +2209,80 @@ function viewMore(){
             } catch(err){ toast('失败'); }
             renderView('more');
           } }, 'AI 生成方案')));
+      // ---- AI 设置卡 ----
+      if (!box.querySelector('[data-aiset]')){
+        try {
+          const vd = await ctlJson('ai vendor list');
+          const fm = await ctlJson('ai fetch-models');
+          const ms = await ctlJson('ai models');
+          const cur = (vd && vd.current) || 'deepseek';
+          const curModel = (S.aiModel || '');
+          const vSel = h('select', { style:'width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)' },
+            ...((vd && vd.vendors) || []).map(v => {
+              const o = h('option', { value: v.id }, v.name);
+              if (v.id === cur) o.selected = true;
+              return o;
+            }));
+          const mSel = h('select', { style:'width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);margin-top:6px' },
+            ...(((ms && ms.models) || []).map(m => {
+              const o = h('option', { value: m }, m);
+              if (m === curModel) o.selected = true;
+              return o;
+            })));
+          const fetchOn = !!(fm && fm.fetch_models);
+          const aiCard = h('div', { class:'card', 'data-aiset':'1', style:'margin-bottom:10px' },
+            h('div', { class:'card-head' }, h('h3', null, 'AI 设置'),
+              h('span', { class:'pill ' + (fetchOn ? 'on' : '') }, fetchOn ? '拉取模型' : '预设模型')),
+            h('div', { class:'small dim' }, '厂商'),
+            vSel,
+            h('div', { class:'small dim', style:'margin-top:8px' }, '模型'),
+            mSel,
+            h('div', { class:'grid g3', style:'margin-top:10px' },
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try {
+                  const r = await ctlJson('ai vendor set ' + vSel.value);
+                  toast(r && r.ok ? ('已切换厂商：' + vSel.value) : '失败');
+                  S.aiModel = (r && r.model) || '';
+                } catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '应用厂商'),
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try {
+                  const r = await ctlJson('ai models --refresh');
+                  toast(r && r.ok ? ('拉取到 ' + (r.models || []).length + ' 个模型') : ('拉取失败：' + (r && r.err || '')));
+                } catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '刷新模型'),
+              h('button', { class:'btn' + (fetchOn ? ' pri' : ''), onclick: async () => {
+                try { await ctlJson('ai fetch-models ' + (fetchOn ? 'off' : 'on')); toast(fetchOn ? '已关闭模型拉取' : '已开启模型拉取'); }
+                catch(e){ toast('失败'); }
+                renderView('more');
+              } }, fetchOn ? '关闭拉取' : '开启拉取')),
+            h('div', { class:'grid g2', style:'margin-top:8px' },
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try { const r = await ctlJson('ai vendor set ' + vSel.value); await ctlJson('ai key ' + (prompt('输入 API Key') || '')); toast('已保存'); }
+                catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '设置 Key'),
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try {
+                  const r = await ctlJson('ai key set ' + mSel.value);
+                  // 只是把选中的模型写入
+                  await ctlJson('config set AI_MODEL ' + mSel.value);
+                  toast('模型已设为 ' + mSel.value);
+                } catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '应用模型')),
+            h('div', { class:'hint', style:'margin-top:8px' },
+              '关闭「模型拉取」时只用厂商预设模型，不请求 /v1/models，适合流量受限或本地 Ollama。'));
+          box.insertBefore(aiCard, box.firstChild);
+        } catch(e){ console.error('aiset', e); }
+      }
+
       box.insertBefore(card, box.firstChild);
     } catch(e){}
   }, 300);
