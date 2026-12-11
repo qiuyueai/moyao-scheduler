@@ -289,6 +289,64 @@ cmd_tick() {
         "$(json_esc "$_fg")" "$_cur" "$_target"
 }
 
+# ---------------- GPU（kgsl） ----------------
+KGSL=/sys/class/kgsl/kgsl-3d0
+GPU_FREQ_TABLE=$MY_DATA/gpu.conf
+
+gpu_json() {
+    _avail=""
+    [ -r "$KGSL/gpu_available_frequencies" ] && read -r _avail < "$KGSL/gpu_available_frequencies" 2>/dev/null
+    _min=0; _max=0; _cur=0; _gov=""; _busy=0; _model=""
+    [ -r "$KGSL/devfreq/min_freq" ] && read -r _min < "$KGSL/devfreq/min_freq" 2>/dev/null
+    [ -r "$KGSL/devfreq/max_freq" ] && read -r _max < "$KGSL/devfreq/max_freq" 2>/dev/null
+    [ -r "$KGSL/devfreq/cur_freq" ] && read -r _cur < "$KGSL/devfreq/cur_freq" 2>/dev/null
+    [ -r "$KGSL/devfreq/governor" ] && read -r _gov < "$KGSL/devfreq/governor" 2>/dev/null
+    [ -r "$KGSL/gpu_busy_percentage" ] && read -r _busy < "$KGSL/gpu_busy_percentage" 2>/dev/null
+    [ -r "$KGSL/gpu_model" ] && read -r _model < "$KGSL/gpu_model" 2>/dev/null
+    _busy=$(printf '%s' "$_busy" | tr -dc '0-9')
+    printf '{"model":"%s","governor":"%s","cur_mhz":%s,"min_mhz":%s,"max_mhz":%s,"busy_pm":%s,"avail":"%s"}' \
+        "$(json_esc "$_model")" "$(json_esc "$_gov")" \
+        "$(( $(numz "$_cur") / 1000000 ))" "$(( $(numz "$_min") / 1000000 ))" "$(( $(numz "$_max") / 1000000 ))" \
+        "$(numz "$_busy")" "$(json_esc "$_avail")"
+}
+
+gpu_write() {  # $1 min|max  $2 mhz
+    _k=$1; _mhz=$2
+    _f=$KGSL/devfreq/${_k}_freq
+    [ -e "$_f" ] || { echo '{"ok":false,"err":"no_node"}'; return 1; }
+    chmod 0644 "$_f" 2>/dev/null
+    if printf '%s' "$((_mhz * 1000000))" > "$_f" 2>/dev/null; then
+        _act=0; read -r _act < "$_f" 2>/dev/null
+        printf '{"ok":true,"%s_mhz":%s,"actual_mhz":%s}\n' "$_k" "$_mhz" "$(( $(numz "$_act") / 1000000 ))"
+        sh "$MODDIR/evidence.sh" append gpu_set "${_k}=${_mhz}" >/dev/null 2>&1
+    else
+        echo '{"ok":false,"err":"write_failed"}'
+    fi
+}
+
+cmd_gpu() {
+    case "$1" in
+        set)
+            _k=$2; _mhz=$3
+            [ -z "$_k" ] || [ -z "$_mhz" ] && { echo '{"ok":false,"err":"usage"}'; return 1; }
+            case "$_k" in min|max) ;; *) echo '{"ok":false,"err":"bad_key"}'; return 1 ;; esac
+            gpu_write "$_k" "$_mhz" ;;
+        mode)
+            # powersave 315-608 / balance 315-738 / performance 443-840 / fast 540-840
+            case "$2" in
+                powersave)   _a=315; _b=608 ;;
+                balance)     _a=315; _b=738 ;;
+                performance) _a=443; _b=840 ;;
+                fast)        _a=540; _b=840 ;;
+                *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;;
+            esac
+            gpu_write max "$_b" >/dev/null
+            gpu_write min "$_a" >/dev/null
+            printf '{"ok":true,"mode":"%s","min_mhz":%s,"max_mhz":%s}\n' "$2" "$_a" "$_b" ;;
+        *)  gpu_json ;;
+    esac
+}
+
 # ---------------- 手动控制 ----------------
 cmd_set() {
     _pol=$1; _khz=$2
@@ -354,6 +412,7 @@ case "$1" in
     tick)     cmd_tick ;;
     set)      shift; cmd_set "$1" "$2" ;;
     gov)      shift; cmd_gov "$1" "$2" ;;
+    gpu)      shift; cmd_gpu "$@" ;;
     reset)    cmd_reset ;;
     *)        cmd_status ;;
 esac
