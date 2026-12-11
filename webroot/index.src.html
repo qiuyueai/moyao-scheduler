@@ -1,0 +1,3014 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#0b0f14">
+<title>濹瑶调度 · 能耗与容量实验室</title>
+<style>
+:root{
+  /* —— Soft Glass 参数（可由 HyperLight 快照联动） —— */
+  --glass-blur: 26px;
+  --glass-sat: 175%;
+  --glass-bright: 0.06;
+  --glass-spec: 0.30;
+  --glass-tint: 78,161,255;
+  --glass-radius: 22px;
+  --glass-edge: 0.16;
+  --glass-noise: 0.035;
+
+  /* —— 基础色 —— */
+  --bg:#070a0f; --bg2:#0b1017; --card:#121a24; --card2:#18232f; --line:rgba(255,255,255,.10);
+  --txt:#eaf1fb; --dim:#93a4ba; --dim2:#61748c;
+  --acc:#4ea1ff; --acc2:#8b6cff; --ok:#3ddc84; --warn:#ffb84d; --bad:#ff5d5d;
+  --chg:#3ddc84; --dis:#4ea1ff; --tmp:#ff9f43;
+  --r:var(--glass-radius); --sh:0 12px 34px rgba(0,0,0,.42);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+  font-family:-apple-system,"HarmonyOS Sans SC","MiSans","PingFang SC","Noto Sans CJK SC",sans-serif;
+  font-size:14px;line-height:1.45;overscroll-behavior:none;
+  -webkit-font-smoothing:antialiased}
+/* —— 背景：三色柔光 + 噪点 —— */
+body::before{
+  content:"";position:fixed;inset:-25%;z-index:-2;pointer-events:none;
+  background:
+    radial-gradient(38% 28% at 18% 8%,  rgba(var(--glass-tint),.42), transparent 62%),
+    radial-gradient(42% 32% at 86% 12%, rgba(139,108,255,.34), transparent 64%),
+    radial-gradient(52% 40% at 50% 104%,rgba(61,220,132,.18), transparent 66%),
+    radial-gradient(30% 24% at 8% 82%,  rgba(255,159,67,.14), transparent 70%);
+  filter: blur(46px) saturate(1.15);
+}
+body::after{
+  content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:var(--glass-noise);
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='.55'/></svg>");
+  mix-blend-mode:overlay;
+}
+body{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+a{color:var(--acc);text-decoration:none}
+
+/* —— 顶栏：玻璃条 —— */
+header{position:sticky;top:0;z-index:20;padding:calc(11px + env(safe-area-inset-top)) 14px 9px;
+  background:linear-gradient(180deg,rgba(10,14,20,.82),rgba(10,14,20,.42));
+  backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);
+  border-bottom:1px solid var(--line)}
+.hd{display:flex;align-items:center;gap:11px}
+.logo{width:36px;height:36px;border-radius:12px;flex:0 0 auto;
+  background:linear-gradient(145deg,var(--acc),var(--acc2) 70%,#ff9f43);
+  display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;color:#05101c;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 16px rgba(78,161,255,.35)}
+.hd h1{font-size:16px;margin:0;font-weight:700;letter-spacing:.6px}
+.hd .sub{font-size:11px;color:var(--dim);margin-top:1px}
+.hd .sp{flex:1}
+.pill{font-size:11px;padding:4px 9px;border-radius:999px;color:var(--dim);
+  background:rgba(255,255,255,.06);border:1px solid var(--line);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.pill.on{color:var(--ok);border-color:rgba(61,220,132,.4);background:rgba(61,220,132,.12)}
+.pill.off{color:var(--bad);border-color:rgba(255,93,93,.35);background:rgba(255,93,93,.1)}
+
+main{padding:13px 12px 20px;max-width:780px;margin:0 auto}
+.view{display:none;animation:fade .22s cubic-bezier(.22,.8,.3,1)}
+.view.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(6px) scale(.995)}to{opacity:1;transform:none}}
+
+/* —— 玻璃卡片 —— */
+.card{contain:content;position:relative;padding:13px;margin-bottom:11px;border-radius:var(--r);
+  background:linear-gradient(158deg,rgba(255,255,255,calc(.08 + var(--glass-bright))) 0%,rgba(255,255,255,.025) 46%,rgba(255,255,255,.012) 100%);
+  backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border:1px solid rgba(255,255,255,var(--glass-edge));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,var(--glass-spec)), inset 0 -1px 0 rgba(0,0,0,.25), var(--sh);
+  overflow:hidden;isolation:isolate}
+/* 边缘折射：沿边框的彩色细光 */
+.card::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:conic-gradient(from 210deg at 50% 0%,
+     rgba(var(--glass-tint),.55), rgba(139,108,255,.35) 25%, rgba(61,220,132,.22) 50%,
+     rgba(255,159,67,.28) 72%, rgba(var(--glass-tint),.55));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;opacity:.5}
+/* 顶部高光 */
+.card::after{content:"";position:absolute;left:6%;right:6%;top:0;height:1.5px;border-radius:2px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);opacity:.65}
+.card.tight{padding:11px}
+.card h3{margin:0 0 9px;font-size:12px;font-weight:600;color:var(--dim);letter-spacing:.7px;
+  display:flex;align-items:center;gap:7px;position:relative;z-index:1}
+.card h3::before{content:"";width:3px;height:12px;border-radius:2px;
+  background:linear-gradient(180deg,var(--acc),var(--acc2));box-shadow:0 0 8px rgba(78,161,255,.65)}
+.card h3 .r{margin-left:auto;font-weight:400;color:var(--dim2);font-size:11px;letter-spacing:0}
+
+/* —— 数据格 —— */
+.grid{display:grid;gap:9px}
+.g2{grid-template-columns:1fr 1fr}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g4{grid-template-columns:repeat(2,1fr)}
+@media(min-width:600px){.g4{grid-template-columns:repeat(4,1fr)}}
+.kpi{position:relative;border-radius:15px;padding:10px 11px;overflow:hidden;
+  background:linear-gradient(150deg,rgba(255,255,255,.075),rgba(255,255,255,.018));
+  border:1px solid rgba(255,255,255,.09);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.kpi::after{content:"";position:absolute;right:-16px;top:-22px;width:56px;height:56px;border-radius:50%;
+  background:radial-gradient(circle,rgba(var(--glass-tint),.5),transparent 70%);filter:blur(10px);opacity:.55}
+.kpi .k{font-size:10.5px;color:var(--dim);letter-spacing:.3px}
+.kpi .v{font-size:20px;font-weight:750;letter-spacing:.2px;font-variant-numeric:tabular-nums;margin-top:1px}
+.kpi .v small{font-size:11px;font-weight:600;color:var(--dim);margin-left:2px}
+.kpi .d{font-size:10px;color:var(--dim2);margin-top:1px}
+
+.bar{height:7px;border-radius:5px;background:rgba(0,0,0,.35);overflow:hidden;margin-top:7px;
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
+.bar > i{display:block;height:100%;border-radius:5px;width:0;transition:width .5s cubic-bezier(.22,.8,.3,1);
+  background:linear-gradient(90deg,var(--acc),var(--acc2));box-shadow:0 0 12px rgba(78,161,255,.55)}
+.bar.ok > i{background:linear-gradient(90deg,#27b170,var(--ok));box-shadow:0 0 12px rgba(61,220,132,.5)}
+.bar.warn > i{background:linear-gradient(90deg,#e09b32,var(--warn));box-shadow:0 0 12px rgba(255,184,77,.5)}
+.bar.bad > i{background:linear-gradient(90deg,#d64545,var(--bad));box-shadow:0 0 12px rgba(255,93,93,.5)}
+
+.row{display:flex;align-items:center;gap:9px}
+.row.between{justify-content:space-between}
+.mono{font-variant-numeric:tabular-nums}
+.big{font-size:27px;font-weight:800;letter-spacing:.4px;font-variant-numeric:tabular-nums}
+.dim{color:var(--dim)} .dim2{color:var(--dim2)} .small{font-size:11px}
+.tag{font-size:10px;padding:3px 7px;border-radius:8px;color:var(--dim);
+  background:rgba(255,255,255,.06);border:1px solid var(--line)}
+.tag.ok{color:var(--ok);border-color:rgba(61,220,132,.38);background:rgba(61,220,132,.12)}
+.tag.warn{color:var(--warn);border-color:rgba(255,184,77,.38);background:rgba(255,184,77,.1)}
+.tag.bad{color:var(--bad);border-color:rgba(255,93,93,.35);background:rgba(255,93,93,.1)}
+
+canvas{width:100%;display:block;border-radius:14px;
+  background:linear-gradient(180deg,rgba(0,0,0,.32),rgba(0,0,0,.16));
+  border:1px solid rgba(255,255,255,.06);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.legend{display:flex;gap:13px;flex-wrap:wrap;font-size:11px;color:var(--dim);margin-top:7px}
+.legend i{display:inline-block;width:9px;height:3px;border-radius:2px;margin-right:5px;vertical-align:2px}
+
+/* —— 分段控件 —— */
+.seg{display:flex;border-radius:14px;padding:3px;gap:3px;
+  background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.08);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
+.seg button{flex:1;background:none;border:0;color:var(--dim);font-size:12px;padding:7px 4px;
+  border-radius:11px;font-family:inherit;transition:.18s}
+.seg button.on{background:linear-gradient(160deg,rgba(255,255,255,.22),rgba(255,255,255,.07));
+  color:#fff;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 4px 12px rgba(0,0,0,.3)}
+
+/* —— 按钮 —— */
+.btn{position:relative;border-radius:14px;padding:10px 13px;font-size:13px;font-family:inherit;
+  color:var(--txt);min-height:40px;overflow:hidden;
+  background:linear-gradient(160deg,rgba(255,255,255,.11),rgba(255,255,255,.03));
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 6px 18px rgba(0,0,0,.28);
+  transition:transform .12s,filter .18s}
+.btn:active{transform:scale(.972);filter:brightness(1.12)}
+.btn.pri{background:linear-gradient(150deg,var(--acc),var(--acc2) 92%);border:0;color:#04101c;font-weight:750;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 8px 22px rgba(78,161,255,.4)}
+.btn.danger{color:#ffb3b3;border-color:rgba(255,93,93,.35);background:linear-gradient(160deg,rgba(255,93,93,.16),rgba(255,93,93,.04))}
+.btn.ghost{background:rgba(255,255,255,.03)}
+.btn:disabled{opacity:.45;filter:grayscale(.3)}
+
+/* —— 表单 —— */
+input,select,textarea{width:100%;background:rgba(0,0,0,.34);color:var(--txt);border-radius:12px;
+  padding:9px 11px;font-size:13px;font-family:inherit;border:1px solid rgba(255,255,255,.12);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
+input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(var(--glass-tint),.65);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.5),0 0 0 3px rgba(var(--glass-tint),.18)}
+label.field{display:block;margin-bottom:10px}
+label.field > span{display:block;font-size:11px;color:var(--dim);margin-bottom:5px}
+input[type=range]{-webkit-appearance:none;height:26px;background:none;box-shadow:none;border:0;padding:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:4px;
+  background:linear-gradient(90deg,rgba(var(--glass-tint),.85),rgba(139,108,255,.6));
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;
+  margin-top:-7px;background:radial-gradient(circle at 35% 30%,#fff,#c9dcf5 60%,#8fb6e6);
+  box-shadow:0 2px 8px rgba(0,0,0,.5),inset 0 1px 0 #fff}
+.switch{position:relative;width:46px;height:26px;flex:0 0 auto}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0}
+.switch i{position:absolute;inset:0;border-radius:999px;transition:.22s;
+  background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.12);
+  box-shadow:inset 0 1px 3px rgba(0,0,0,.6)}
+.switch i:after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;top:2px;left:2px;transition:.22s;
+  background:linear-gradient(160deg,#e8f1ff,#9fb6d0);box-shadow:0 2px 6px rgba(0,0,0,.45)}
+.switch input:checked + i{background:linear-gradient(90deg,rgba(var(--glass-tint),.55),rgba(139,108,255,.45));
+  border-color:rgba(var(--glass-tint),.5)}
+.switch input:checked + i:after{left:24px;background:radial-gradient(circle at 35% 30%,#fff,#bfe0ff)}
+
+/* —— 底部导航：玻璃 dock —— */
+nav{position:fixed;left:10px;right:10px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:30;
+  display:flex;border-radius:22px;padding:6px 4px;
+  background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.03));
+  backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.34),0 14px 36px rgba(0,0,0,.5)}
+nav button{flex:1;background:none;border:0;color:var(--dim2);font-size:10px;font-family:inherit;
+  padding:7px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;border-radius:16px;
+  transition:.18s}
+nav button.on{color:#fff;background:linear-gradient(160deg,rgba(255,255,255,.16),rgba(255,255,255,.04));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+nav button svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* —— toast / sheet —— */
+.toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(18px) scale(.98);
+  z-index:60;max-width:86vw;padding:11px 15px;border-radius:16px;font-size:12px;text-align:center;opacity:0;transition:.24s;
+  color:var(--txt);background:linear-gradient(160deg,rgba(40,54,72,.9),rgba(20,28,38,.9));
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 12px 30px rgba(0,0,0,.5)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}
+.mask{position:fixed;inset:0;z-index:50;display:none;align-items:flex-end;background:rgba(4,7,11,.62);
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.mask.show{display:flex}
+.sheet{width:100%;max-height:84vh;overflow:auto;padding:16px 15px calc(20px + env(safe-area-inset-bottom));
+  border-top-left-radius:26px;border-top-right-radius:26px;
+  background:linear-gradient(170deg,rgba(255,255,255,.10),rgba(255,255,255,.03)),var(--bg2);
+  backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);
+  border-top:1px solid rgba(255,255,255,.18);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 -18px 50px rgba(0,0,0,.6)}
+.sheet h2{margin:2px 0 11px;font-size:15px}
+.hr{height:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.16),transparent);margin:11px 0}
+
+.list{display:flex;flex-direction:column;gap:7px}
+.item{position:relative;border-radius:14px;padding:10px 11px;
+  background:linear-gradient(160deg,rgba(255,255,255,.065),rgba(255,255,255,.018));
+  border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.item .t{font-size:12px;font-weight:650}
+.item .s{font-size:11px;color:var(--dim);margin-top:2px;word-break:break-all}
+
+pre.log{border-radius:14px;padding:11px;font-size:11px;line-height:1.55;max-height:330px;overflow:auto;
+  white-space:pre-wrap;word-break:break-all;color:#c3d3e6;
+  font-family:ui-monospace,Menlo,Consolas,monospace;
+  background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.08);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.kv{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:6px 0;
+  border-bottom:1px solid rgba(255,255,255,.055)}
+.kv:last-child{border:0}
+.kv .k{color:var(--dim)} .kv .v{font-variant-numeric:tabular-nums;text-align:right}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:4px 9px;border-radius:12px;
+  margin:0 5px 5px 0;color:var(--dim);
+  background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.1)}
+.empty{text-align:center;color:var(--dim2);font-size:12px;padding:28px 12px}
+.spin{width:16px;height:16px;border-radius:50%;display:inline-block;vertical-align:-3px;
+  border:2px solid rgba(255,255,255,.16);border-top-color:var(--acc);animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+.hero{background:
+  radial-gradient(120% 120% at 0% 0%,rgba(var(--glass-tint),.22),transparent 62%),
+  linear-gradient(158deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 60%,rgba(255,255,255,.012))}
+.gauge{position:relative;width:122px;height:122px;flex:0 0 auto}
+.gauge svg{transform:rotate(-90deg);filter:drop-shadow(0 4px 14px rgba(78,161,255,.35))}
+.gauge .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.gauge .c b{font-size:25px;line-height:1;font-variant-numeric:tabular-nums}
+.gauge .c span{font-size:10px;color:var(--dim);margin-top:3px}
+
+.hint{font-size:11px;color:var(--dim2);line-height:1.65}
+.code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px}
+.warnbox{border-radius:14px;padding:10px 11px;font-size:11px;line-height:1.65;
+  color:#ffd79a;background:rgba(255,184,77,.09);border:1px solid rgba(255,184,77,.28)}
+.okbox{border-radius:14px;padding:10px 11px;font-size:11px;line-height:1.65;
+  color:#a9f0c6;background:rgba(61,220,132,.08);border:1px solid rgba(61,220,132,.24)}
+.badbox{border-radius:14px;padding:10px 11px;font-size:11px;line-height:1.65;
+  color:#ffb3b3;background:rgba(255,93,93,.08);border:1px solid rgba(255,93,93,.24)}
+.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.mini{width:100%;border-collapse:collapse;font-size:11px}
+table.mini th,table.mini td{padding:6px 5px;text-align:right;white-space:nowrap;
+  border-bottom:1px solid rgba(255,255,255,.06)}
+table.mini th{color:var(--dim);font-weight:500}
+table.mini td:first-child,table.mini th:first-child{text-align:left}
+
+/* 玻璃参数预览 */
+.glass-preview{height:88px;border-radius:16px;margin:8px 0;
+  background:
+    radial-gradient(60% 90% at 20% 30%,rgba(var(--glass-tint),.65),transparent 60%),
+    radial-gradient(50% 80% at 80% 70%,rgba(139,108,255,.55),transparent 60%),
+    linear-gradient(140deg,#12202e,#0a1219);
+  position:relative;overflow:hidden;border:1px solid rgba(255,255,255,.12)}
+.glass-preview i{position:absolute;inset:12px;border-radius:14px;
+  background:linear-gradient(150deg,rgba(255,255,255,calc(.10 + var(--glass-bright))),rgba(255,255,255,.02));
+  backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border:1px solid rgba(255,255,255,var(--glass-edge));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,var(--glass-spec)),0 8px 22px rgba(0,0,0,.4)}
+.glass-preview i::after{content:"Soft Glass";position:absolute;left:12px;top:9px;font-size:11px;
+  color:rgba(255,255,255,.85);letter-spacing:1px}
+
+header.slim{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:calc(6px + var(--safe-top, env(safe-area-inset-top, 0px))) 14px 6px;
+  background:rgba(11,16,23,.72);backdrop-filter:blur(16px) saturate(150%);
+  border-bottom:1px solid rgba(255,255,255,.06);position:sticky;top:0;z-index:30}
+header.slim .slim-dev{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill.mini{font-size:10px;padding:2px 9px;border-radius:999px}
+
+/* ---- 印象可视化 ---- */
+.bar-track{height:10px;border-radius:6px;background:rgba(255,255,255,.07);overflow:hidden;margin:6px 0}
+.bar-fill{height:100%;border-radius:6px;transition:width .4s ease}
+.bar-row{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--dim);margin-top:8px}
+.bar-row .bl{width:56px;flex:0 0 auto}
+.bar-row .bt{flex:1;height:8px;border-radius:5px;background:rgba(255,255,255,.07);overflow:hidden}
+.bar-row .bf{height:100%;border-radius:5px}
+.bar-row .bv{width:52px;flex:0 0 auto;text-align:right;color:var(--txt)}
+</style>
+</head>
+<body>
+<script type="application/json" id="__dash__">
+__MOYAO_DASH__
+</script>
+
+<header class="slim" id="hdSlim">
+  <span class="slim-dev" id="hdSub">--</span>
+  <span class="pill mini" id="pillDaemon">检测中</span>
+</header>
+
+<main>
+  <section class="view active" id="v-home"></section>
+  <section class="view" id="v-chart"></section>
+  <section class="view" id="v-batt"></section>
+  <section class="view" id="v-chip"></section>
+  <section class="view" id="v-sched"></section>
+  <section class="view" id="v-apps"></section>
+  <section class="view" id="v-more"></section>
+</main>
+
+<nav>
+  <button data-view="home" class="on">
+    <svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>概览
+  </button>
+  <button data-view="chart">
+    <svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 4-7 5 4"/><path d="M3 21h18"/></svg>曲线
+  </button>
+  <button data-view="batt">
+    <svg viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2.5"/><path d="M21 10v4"/><path d="M6 10v4"/></svg>电池
+  </button>
+  <button data-view="chip">
+    <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>芯片
+  </button>
+  <button data-view="sched">
+    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>调度
+  </button>
+  <button data-view="apps">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>应用
+  </button>
+  <button data-view="more">
+    <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>更多
+  </button>
+</nav>
+
+<div class="toast" id="toast"></div>
+<div class="mask" id="mask"><div class="sheet" id="sheet"></div></div>
+
+<script>
+'use strict';
+/* ================= 基础工具 ================= */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const MOD = '/data/adb/moyao_scheduler';
+const SH = '/system/bin/sh';
+const CTL = SH + ' ' + MOD + '/scripts/ctl.sh';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function h(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  if (attrs) for (const k in attrs){
+    if (k === 'class') e.className = attrs[k];
+    else if (k === 'html') e.innerHTML = attrs[k];
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]);
+    else if (attrs[k] !== null && attrs[k] !== undefined) e.setAttribute(k, attrs[k]);
+  }
+  kids.flat().forEach(k => {
+    if (k == null || k === false) return;
+    if (k instanceof Node) e.appendChild(k);
+    else e.appendChild(document.createTextNode(String(k)));
+  });
+  return e;
+}
+function toast(msg, ms){
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._tm); t._tm = setTimeout(() => t.classList.remove('show'), ms || 2200);
+}
+function openSheet(title, node){
+  const s = $('#sheet'); s.innerHTML = '';
+  s.appendChild(h('h2', null, title));
+  s.appendChild(node);
+  $('#mask').classList.add('show');
+}
+function closeSheet(){ $('#mask').classList.remove('show'); }
+$('#mask').addEventListener('click', e => { if (e.target.id === 'mask') closeSheet(); });
+
+/* ================= 数值格式 ================= */
+const fmt = {
+  mah: u => (u/1000).toFixed(u/1000 >= 100 ? 0 : 1),
+  wh:  u => (u/1e6).toFixed(u/1e6 >= 100 ? 0 : 2),
+  mv:  u => (u/1e6).toFixed(3),
+  v:   u => (u/1e6).toFixed(3),
+  a:   u => (u/1e6).toFixed(2),
+  w:   u => (u/1e6).toFixed(2),
+  mw:  u => (u/1000).toFixed(0),
+  temp: d => (d/10).toFixed(1),
+  pct: v => (v == null || isNaN(v)) ? '--' : Math.round(v) + '',
+  dur: s => {
+    if (!isFinite(s) || s <= 0) return '--';
+    const hh = Math.floor(s/3600), mm = Math.floor(s%3600/60);
+    return hh > 0 ? (hh + 'h' + String(mm).padStart(2,'0')) : (mm + 'm');
+  },
+  ts: t => {
+    if (!t) return '--';
+    const d = new Date(t*1000), n = new Date();
+    const same = d.toDateString() === n.toDateString();
+    const p = x => String(x).padStart(2,'0');
+    return same ? (p(d.getHours())+':'+p(d.getMinutes()))
+                : (p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes()));
+  },
+  num: (v, n) => (v == null || isNaN(v)) ? '--' : Number(v).toFixed(n == null ? 1 : n),
+  kb: k => k > 1048576 ? (k/1048576).toFixed(1)+'GB' : (k > 1024 ? (k/1024).toFixed(0)+'MB' : k+'KB')
+};
+
+function safeJson(s){
+  if (!s) return null;
+  const t = String(s).trim();
+  if (!t) return null;
+  try { return JSON.parse(t); } catch(e){}
+  const i = t.indexOf('{'), j = t.lastIndexOf('}');
+  if (i >= 0 && j > i){ try { return JSON.parse(t.slice(i, j+1)); } catch(e){} }
+  return null;
+}
+
+/* ================= KSU / APatch 桥 ================= */
+const Host = (function(){
+  if (window.ksu) return { name: 'KernelSU', api: window.ksu };
+  if (window.kernelsu) return { name: 'KernelSU', api: window.kernelsu };
+  if (window.apatch) return { name: 'APatch', api: window.apatch };
+  if (window.APatch) return { name: 'APatch', api: window.APatch };
+  return null;
+})();
+let cbSeq = 0;
+/* ---- HTTP 通道（浏览器 / HTTP 模式下使用；容器内 https 页面会被 mixed content 拦） ---- */
+const HTTP_BASE = (location.protocol === 'http:' && location.port === '8899') ? '' : 'http://127.0.0.1:8899';
+let httpMode = false, httpToken = '';
+
+function fetchT(url, ms){
+  const ctl = new AbortController();
+  const tm = setTimeout(() => ctl.abort(), ms || 4000);
+  return fetch(url, { cache: 'no-store', signal: ctl.signal }).finally(() => clearTimeout(tm));
+}
+
+async function httpInit(){
+  try {
+    const tr = await fetchT(HTTP_BASE + '/cgi-bin/api?cmd=token', 3000);
+    const tj = await tr.json();
+    if (tj && tj.token) httpToken = String(tj.token);
+    const r = await fetchT(HTTP_BASE + '/cgi-bin/api?cmd=ping&t=' + encodeURIComponent(httpToken), 3000);
+    const j = await r.json();
+    httpMode = !!(j && j.ok);
+  } catch(e){ httpMode = false; }
+  return httpMode;
+}
+
+async function httpCtl(args){
+  const r = await fetchT(HTTP_BASE + '/cgi-bin/api?cmd=' + encodeURIComponent(args) + '&t=' + encodeURIComponent(httpToken), 8000);
+  return await r.text();
+}
+
+let bridgeState = Host ? 'ready' : 'none';
+
+/* ------------------------------------------------------------------
+   APatch / KernelSU WebUI 桥调用
+   事实（反汇编 me.bmax.apatch.ui.WebUIActivity 得到）：
+     - 页面固定 loadUrl("https://mui.kernelsu.org/index.html")
+       → 页面 origin 是 https，任何 http://127.0.0.1 请求都属于
+         mixed content，会被 WebView 直接拦掉（所以 HTTP 通道在容器内不可用）
+     - 注入的接口名是 "ksu"
+     - Java @JavascriptInterface 方法的 .length 在 JS 里恒为 0，
+       不能据此判断签名 → 必须按「三参 → 两参 → 单参」逐个试
+   ------------------------------------------------------------------ */
+function shq(s){ return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+
+const EXEC_MODES = [
+  { id: 3, name: 'exec(cmd,cb,opts)' },
+  { id: 2, name: 'exec(cmd,cb)' },
+  { id: 1, name: 'exec(cmd)→promise' },
+  { id: 4, name: 'exec(cmd,opts)→promise' },
+];
+let execMode = 3;
+let execForm = 0;
+let execReady = false;
+let execProbeLog = '';
+
+const EXEC_FORMS = [
+  { name: 'direct',   wrap: c => c },
+  { name: 'su -c',    wrap: c => 'su -c ' + shq(c) },
+  { name: 'sh -c',    wrap: c => '/system/bin/sh -c ' + shq(c) },
+];
+
+function bridgeOnce(wrapped, mode, timeoutMs){
+  const api = Host.api;
+  return new Promise((resolve, reject) => {
+    const name = '__moyao_cb_' + (++cbSeq);
+    let done = false;
+    const finish = (fn, arg) => {
+      if (done) return;
+      done = true;
+      try { delete window[name]; } catch(e){ window[name] = undefined; }
+      fn(arg);
+    };
+    window[name] = (errno, stdout, stderr) => {
+      if (errno && Number(errno) !== 0 && (stdout == null || stdout === ''))
+        finish(reject, new Error('ERRNO ' + errno + (stderr ? ' ' + stderr : '')));
+      else finish(resolve, stdout == null ? '' : String(stdout));
+    };
+    try {
+      if (mode === 3) api.exec(wrapped, name, '{}');
+      else if (mode === 2) api.exec(wrapped, name);
+      else if (mode === 1) {
+        const r = api.exec(wrapped);
+        if (r && typeof r.then === 'function') r.then(v => finish(resolve, v == null ? '' : String(v))).catch(e => finish(reject, e));
+        else finish(resolve, r == null ? '' : String(r));
+      } else {
+        const r = api.exec(wrapped, '{}');
+        if (r && typeof r.then === 'function') r.then(v => finish(resolve, v == null ? '' : String(v))).catch(e => finish(reject, e));
+        else finish(resolve, r == null ? '' : String(r));
+      }
+    } catch(e){ finish(reject, e); return; }
+    setTimeout(() => finish(reject, new Error('TIMEOUT')), timeoutMs || 6000);
+  });
+}
+
+async function probeExec(){
+  if (!Host){ execProbeLog = 'no host'; return false; }
+  try { $('#hdSub').textContent = '探测 WebUI 桥…'; } catch(e){}
+  const ok0 = await Promise.race([ probeExecInner(), new Promise(r => setTimeout(() => r(false), 8000)) ]);
+  if (!ok0){ try { $('#hdSub').textContent = '桥不可用，尝试静态快照…'; } catch(e){} }
+  return ok0;
+}
+
+async function probeExecInner(){
+  const lines = [];
+  const MARK = '__MOYAO_OK__';
+  for (const m of EXEC_MODES){
+    for (let fi = 0; fi < EXEC_FORMS.length && fi < 1; fi++){
+      const f = EXEC_FORMS[fi];
+      try {
+        const out = await bridgeOnce(f.wrap('echo ' + MARK), m.id, 1500);
+        const s = String(out || '');
+        lines.push(`${m.name}/${f.name} -> ${s.trim().slice(0, 40) || '(empty)'}`);
+        if (s.indexOf(MARK) >= 0){
+          execMode = m.id; execForm = fi; execReady = true;
+          // 顺带记录是否 root（不作为判定条件）
+          try { const who = await bridgeOnce('id', m.id, 1500); S.rootState = /uid=0/.test(String(who)); } catch(e){}
+          execProbeLog = lines.join('\n');
+          return true;
+        }
+      } catch(e){
+        lines.push(`${m.name}/${f.name} -> ERR ${e && e.message}`);
+      }
+    }
+  }
+  execProbeLog = lines.join('\n');
+  return false;
+}
+
+async function exec(cmd){
+  if (!Host) throw new Error('NO_BRIDGE');
+  return await bridgeOnce(EXEC_FORMS[execForm].wrap(cmd), execMode, 8000);
+}
+
+const READONLY_CMDS = /^(status\b|batt\b|chip\b|series\b|rounds\b|devinfo\b)/;
+async function ctl(args){
+  // ---- APK 原生桥优先 ----
+  // 在 APK 里 window.MoyaoNative 由 CoreBridge 注入，直接 su 调用 ctl.sh，
+  // 比 http 更省一层 fork，且不依赖 httpd 是否启动。
+  // series / logs 等命令输出可达上百 KB，native 桥有 8s 超时会截断，
+  // 这类大数据仍走 HTTP；其余小命令走 native 更快。
+  const _BIG = /^(series|logs|export|diagnose|diag|apps\s+list)/;
+  try {
+    if (window.MoyaoNative && typeof window.MoyaoNative.exec === 'function'
+        && !_BIG.test(String(args).trim())){
+      const raw = window.MoyaoNative.exec(String(args).trim());
+      if (raw != null && String(raw).length){
+        // ctl.sh 的输出是多行拼接的单个 JSON，先并成一行
+        const clean = String(raw).replace(/\r?\n/g, '').trim();
+        if (clean.charAt(0) === '{' || clean.charAt(0) === '['){
+          try {
+            const j = JSON.parse(clean);
+            if (j && j.err === 'unknown_command') { /* 落到下面继续尝试 */ }
+            else {
+              S.channel = 'native';
+              return { raw: clean, json: j, via: 'native' };
+            }
+          } catch(e){}
+        }
+      }
+    }
+  } catch(e){}
+
+  if (S.staticMode){
+    if (READONLY_CMDS.test(String(args).trim())){
+      // 用快照数据回答读请求（保持各页面可用）
+      const snap = { status: S.status, batt: S.batt, chip: S.chip && S.chip.stat ? null : S.chip, series: { points: S.series } };
+      const k = String(args).split(/\s+/)[0];
+      if (k === 'status' && S.status) return { raw: JSON.stringify(S.status), json: S.status, via: 'static' };
+      if (k === 'batt' && S.batt) return { raw: JSON.stringify(S.batt), json: S.batt, via: 'static' };
+      if (k === 'chip' && S.chipStats) return { raw: '{}', json: { stat: S.chipStats }, via: 'static' };
+      if (k === 'series') return { raw: '{}', json: { points: S.series }, via: 'static' };
+      if (k === 'rounds') return { raw: '{}', json: { rounds: S.rounds }, via: 'static' };
+      return { raw: '{}', json: {}, via: 'static' };
+    }
+    throw new Error('静态快照模式（只读）：该操作需要桥接或 HTTP 模式');
+  }
+  // 1) exec 桥（APatch 页面 origin 是 https，HTTP 必然被 mixed content 拦，只能靠它）
+  if (Host && execReady){
+    try {
+      const raw = await exec(CTL + ' ' + args);
+      if (raw && raw.trim()) return { raw, json: safeJson(raw), via: 'exec/' + execMode + '/' + EXEC_FORMS[execForm].name };
+    } catch(e){
+      S.lastExecErr = e.message || String(e);
+      // 失败一次就换模式/形式重探（Java 接口没有 length 信息，只能试）
+      try {
+        if (await probeExec()){
+          const raw = await exec(CTL + ' ' + args);
+          if (raw && raw.trim()) return { raw, json: safeJson(raw), via: 'exec(retry)' };
+        }
+      } catch(e2){}
+    }
+  }
+  // 2) HTTP（只在同源 http 页面可用，例如浏览器/HTTP 模式）
+  if (httpMode){
+    try {
+      const raw = await httpCtl(args);
+      if (raw && raw.trim()) return { raw, json: safeJson(raw), via: 'http' };
+    } catch(e){}
+  }
+  // 3) 还没探测过 → 探一次
+  if (Host && !execReady){
+    try {
+      if (await probeExec()){
+        const raw = await exec(CTL + ' ' + args);
+        if (raw && raw.trim()) return { raw, json: safeJson(raw), via: 'exec(probe)' };
+      }
+    } catch(e){ S.lastExecErr = e.message || String(e); }
+  }
+  throw new Error(S.lastExecErr || 'NO_BRIDGE');
+}
+async function ctlJson(args){
+  const r = await ctl(args);
+  return r.json;
+}
+
+/* ================= 自研算法（核心） ================= */
+const Algo = {
+  // 稳健统计
+  quantile(sorted, q){
+    if (!sorted.length) return NaN;
+    const pos = (sorted.length - 1) * q, base = Math.floor(pos), rest = pos - base;
+    if (sorted[base + 1] !== undefined) return sorted[base] + rest * (sorted[base+1] - sorted[base]);
+    return sorted[base];
+  },
+  median(arr){ const a = arr.filter(Number.isFinite).slice().sort((x,y)=>x-y); return this.quantile(a, .5); },
+  mad(arr){
+    const m = this.median(arr);
+    const d = arr.filter(Number.isFinite).map(x => Math.abs(x - m));
+    return this.median(d) * 1.4826;
+  },
+  iqrFilter(vals, k){
+    const a = vals.slice().sort((x,y)=>x-y);
+    if (a.length < 4) return vals.slice();
+    const q1 = this.quantile(a, .25), q3 = this.quantile(a, .75), iqr = q3 - q1;
+    const lo = q1 - (k||1.5)*iqr, hi = q3 + (k||1.5)*iqr;
+    return vals.filter(v => v >= lo && v <= hi);
+  },
+  weightedMedian(items){ // [{v,w}]
+    const a = items.filter(i => Number.isFinite(i.v) && i.w > 0).sort((x,y)=>x.v-y.v);
+    if (!a.length) return NaN;
+    const total = a.reduce((s,i)=>s+i.w, 0);
+    let acc = 0;
+    for (const i of a){ acc += i.w; if (acc >= total/2) return i.v; }
+    return a[a.length-1].v;
+  },
+  mean(a){ const b = a.filter(Number.isFinite); return b.length ? b.reduce((s,x)=>s+x,0)/b.length : NaN; },
+  std(a){
+    const b = a.filter(Number.isFinite); if (b.length < 2) return NaN;
+    const m = this.mean(b);
+    return Math.sqrt(b.reduce((s,x)=>s+(x-m)*(x-m),0)/(b.length-1));
+  },
+
+  /* 容量估计：多轮加权 + IQR 剔除 + 稳健置信区间 */
+  /* 容量估计 v2：时间衰减权重 + IQR + 加权中位数 + 贝叶斯收缩（向系统 charge_full） */
+  capacity(rounds, priorUah){
+    const rs = (rounds||[]).filter(r => r && Number.isFinite(r.cap_uah) && r.cap_uah > 0);
+    if (!rs.length) return { ok:false, reason:'no_rounds' };
+    const now = Date.now()/1000;
+    const good = rs.filter(r => (r.dod >= 60) && ((r.conf==null) || r.conf >= 40));
+    const use = good.length ? good : rs;
+    const items = use.map(r => {
+      const wConf = Math.max(0.2, (r.conf == null ? 70 : r.conf)/100);
+      const wDod  = Math.min(1, (r.dod || 80)/100);
+      const wN    = Math.min(1, (r.samples || 60)/120);
+      const wTemp = (r.temp_dc > 380 || r.temp_dc < 120) ? 0.7 : 1;
+      const age   = Math.max(0, (now - (r.ts || now))/86400);
+      const wTime = 1 / (1 + age/60);            // 60 天半衰：旧轮次降权
+      return { v: r.cap_uah, w: wConf*wDod*wN*wTemp*wTime };
+    });
+    const vals = items.map(x => x.v);
+    const filtered = this.iqrFilter(vals, 1.5);
+    const kept = items.filter(x => filtered.indexOf(x.v) >= 0);
+    const capRaw = this.weightedMedian(kept);
+    const sd  = this.std(filtered);
+    const se  = Number.isFinite(sd) ? sd/Math.sqrt(Math.max(1, filtered.length)) : 0;
+    const wsum = kept.reduce((s,i)=>s+i.w,0);
+    // 贝叶斯收缩：有效轮次少时向 prior（系统满充容量）收缩，避免 1~2 轮就下结论
+    const prior = priorUah > 0 ? priorUah : capRaw;
+    const shrink = Math.min(0.5, 1/(1 + filtered.length*0.9));   // 1 轮≈0.5、4 轮≈0.22、20 轮≈0.05
+    const cap = capRaw*(1-shrink) + prior*shrink;
+    const spread = capRaw ? sd/capRaw : 0;
+    let conf = 100;
+    conf -= Math.min(35, Math.max(0, (6 - filtered.length)) * 6);
+    conf -= Math.min(30, spread*220);
+    conf -= good.length < use.length ? 8 : 0;
+    conf -= shrink*28;
+    conf = Math.max(5, Math.min(99, Math.round(conf)));
+    return {
+      ok:true, cap_uah: Math.round(cap), cap_mah: +(cap/1000).toFixed(1),
+      raw_uah: Math.round(capRaw), prior_uah: Math.round(prior), shrink: +shrink.toFixed(2),
+      lo_uah: Math.round(cap - 1.96*se), hi_uah: Math.round(cap + 1.96*se),
+      n: filtered.length, total: rs.length, conf,
+      spread_pct: +(spread*100).toFixed(2), method: 'wmed+iqr+bayes'
+    };
+  },
+
+  /* 循环当量：Σ|ΔSoC| / 100 */
+  cycleEquivalent(points){
+    let sum = 0;
+    for (let i = 1; i < points.length; i++){
+      const d = Math.abs(points[i][1] - points[i-1][1]);
+      if (d > 0 && d < 100) sum += d;
+    }
+    return +(sum/100).toFixed(2);
+  },
+
+  /* 内阻估计：ΔV/ΔI（温度补偿到 25℃）
+     点格式: [ts, soc, curr_mA, pwr_mW, temp_C, cpu_MHz, gpu_MHz, volt_V] */
+  /* 内阻估计 v2：优先 Theil–Sen 稳健回归（V~I 斜率），退化时用逐点 ΔV/ΔI
+     点格式: [ts, soc, curr_mA, pwr_mW, temp_C, cpu_MHz, gpu_MHz, volt_V] */
+  resistance(points){
+    const pts = (points||[]).filter(p => Number.isFinite(p[2]) && Number.isFinite(p[7]) && p[7] > 0.5);
+    if (pts.length < 5) return { ok:false, n: pts.length };
+
+    const is  = pts.map(p => p[2]);                 // mA
+    const vs  = pts.map(p => p[7]);                 // V
+    const span = Math.max(...is) - Math.min(...is);
+
+    // A. Theil–Sen：斜率 = median(ΔV/ΔI)，单位 Ω → mΩ
+    if (pts.length >= 10 && span >= 500){
+      const idx = [];
+      const step = Math.max(1, Math.floor(pts.length/120));
+      for (let i = 0; i < pts.length; i += step) idx.push(i);
+      const slopes = [];
+      for (let a = 0; a < idx.length; a++){
+        for (let b = a+1; b < idx.length; b++){
+          const di = is[idx[b]] - is[idx[a]];
+          if (Math.abs(di) >= 250){
+            const dv = (vs[idx[b]] - vs[idx[a]]) * 1000;   // mV
+            const r = dv / di * 1000;                      // mV/mA → mΩ
+            if (r > 0.5 && r < 800) slopes.push(r);
+          }
+        }
+        if (slopes.length > 4000) break;
+      }
+      if (slopes.length >= 8){
+        const rs2 = this.iqrFilter(slopes, 1.5);
+        let xbar = 0, ybar = 0;
+        for (const p of pts){ xbar += p[2]; ybar += p[7]; }
+        xbar /= pts.length; ybar /= pts.length;
+        let sxy = 0, sxx = 0;
+        for (const p of pts){ const dx = p[2]-xbar; sxy += dx*(p[7]-ybar); sxx += dx*dx; }
+        const rLin = sxx > 0 ? Math.abs(sxy/sxx)*1000 : null;   // Ω → mΩ
+        const rMed = this.median(rs2);
+        return this._rWithTemp({ r_mohm: rMed, r_lin: rLin, n: rs2.length, method: 'theil-sen', pts: pts });
+      }
+    }
+
+    // B. 逐点 ΔV/ΔI + 中位数
+    const pairs = [];
+    for (let i = 1; i < pts.length; i++){
+      const a = pts[i-1], b = pts[i];
+      const di = Math.abs(b[2] - a[2]);
+      const dv = Math.abs(b[7] - a[7]) * 1000;
+      if (di >= 300){
+        const r = dv * 1000 / di;
+        if (r > 0.5 && r < 800) pairs.push({ r, temp: (a[4] + b[4])/2 });
+      }
+    }
+    if (pairs.length < 5) return { ok:false, n: pairs.length };
+    const rs = this.iqrFilter(pairs.map(p => p.r), 1.5);
+    return this._rWithTemp({ r_mohm: this.median(rs), r_lin: null, n: rs.length, method: 'dvdi', pts: pts });
+  },
+
+  _rWithTemp(o){
+    const pts = o.pts;
+    const tMed = this.median(pts.map(p => p[4]));
+    const Ea = 0.35, k = 8.617e-5;
+    const T = tMed + 273.15;
+    const r25 = (T > 250 && T < 400) ? o.r_mohm * Math.exp(Ea/k * (1/298.15 - 1/T)) : o.r_mohm;
+    return {
+      ok:true, r_mohm: +o.r_mohm.toFixed(2), r25_mohm: +r25.toFixed(2),
+      temp_c: +tMed.toFixed(1), n: o.n, method: o.method,
+      r_lin: o.r_lin != null ? +o.r_lin.toFixed(2) : null
+    };
+  },
+
+  /* 衰减预测：线性 + 幂律，AIC 选优 */
+  /* 衰减预测 v2：linear / power 双模型，AICc 选优，输出斜率标准误与预测区间 */
+  decay(rounds, designUah){
+    const pts = (rounds||[]).filter(r => r && r.cycle != null && r.cap_uah > 0)
+      .map(r => ({ x: r.cycle, y: r.cap_uah })).sort((a,b)=>a.x-b.x);
+    if (pts.length < 3) return { ok:false, reason:'need_3_points', n: pts.length };
+    const n = pts.length;
+    const fitLin = () => {
+      const sx = pts.reduce((s,p)=>s+p.x,0), sy = pts.reduce((s,p)=>s+p.y,0);
+      const sxx = pts.reduce((s,p)=>s+p.x*p.x,0), sxy = pts.reduce((s,p)=>s+p.x*p.y,0);
+      const den = n*sxx - sx*sx;
+      if (!den) return null;
+      const b = (n*sxy - sx*sy)/den, a = (sy - b*sx)/n;
+      const sse = pts.reduce((s,p)=>s+(p.y-(a+b*p.x))**2, 0);
+      const sxxC = sxx - sx*sx/n;
+      const seB = n > 2 ? Math.sqrt((sse/(n-2))/Math.max(1e-9, sxxC)) : NaN;
+      return { a, b, sse, seB, xbar: sx/n, sxxC, predict: c => a + b*c };
+    };
+    const fitPow = () => {
+      const lp = pts.filter(p => p.x > 0 && p.y > 0).map(p => ({ x: Math.log(p.x), y: Math.log(p.y) }));
+      if (lp.length < 3) return null;
+      const m = lp.length;
+      const sx = lp.reduce((s,p)=>s+p.x,0), sy = lp.reduce((s,p)=>s+p.y,0);
+      const sxx = lp.reduce((s,p)=>s+p.x*p.x,0), sxy = lp.reduce((s,p)=>s+p.x*p.y,0);
+      const den = m*sxx - sx*sx;
+      if (!den) return null;
+      const b = (m*sxy - sx*sy)/den, lna = (sy - b*sx)/m, a = Math.exp(lna);
+      const sse = pts.reduce((s,p)=>s+(p.y - a*Math.pow(Math.max(1,p.x), b))**2, 0);
+      return { a, b, sse, seB: NaN, predict: c => a*Math.pow(Math.max(1,c), b) };
+    };
+    const lin = fitLin(), pow = fitPow();
+    const cands = [];
+    if (lin) cands.push({ name:'linear', ...lin, k:2 });
+    if (pow) cands.push({ name:'power',  ...pow,  k:2 });
+    if (!cands.length) return { ok:false, reason:'fit_failed' };
+
+    const ys = pts.map(p=>p.y), mY = this.mean(ys);
+    const sst = pts.reduce((s,p)=>s+(p.y-mY)**2, 0);
+    cands.forEach(c => {
+      c.rmse = Math.sqrt(c.sse/n);
+      const aic  = n*Math.log(Math.max(1e-9, c.sse/n)) + 2*c.k;
+      const aicc = aic + (n - c.k - 1 > 0 ? (2*c.k*(c.k+1))/(n-c.k-1) : 1e6);
+      c.aic = aic; c.aicc = aicc;
+      c.r2 = sst > 0 ? 1 - c.sse/sst : 0;
+    });
+    cands.sort((a,b)=>a.aicc - b.aicc);
+    const best = cands[0];
+    const design = designUah > 0 ? designUah : (pts[0] ? pts[0].y : null);
+    const at = c => Math.max(0, Math.round(best.predict(c)));
+    const healthAt = c => design ? Math.max(0, Math.min(120, at(c)/design*100)) : null;
+
+    // 预测区间（线性模型可用；幂律退化为 RMSE 带）
+    const band = c => {
+      if (best.name === 'linear' && Number.isFinite(best.seB) && best.sxxC > 0 && n > 2){
+        const t = 1.96;                      // 近似 95%
+        const half = t * best.rmse * Math.sqrt(1 + 1/n + (c - best.xbar)**2/best.sxxC);
+        return [Math.max(0, Math.round(at(c) - half)), Math.round(at(c) + half)];
+      }
+      const half = 1.96 * best.rmse;
+      return [Math.max(0, Math.round(at(c) - half)), Math.round(at(c) + half)];
+    };
+
+    let cyclesTo80 = null;
+    if (design){
+      const target = design * 0.8;
+      for (let c = 1; c <= 3000; c += 5){ if (best.predict(c) <= target){ cyclesTo80 = c; break; } }
+    }
+    const b500 = band(500), b800 = band(800);
+    return {
+      ok:true, model: best.name, r2: +best.r2.toFixed(3), rmse: Math.round(best.rmse),
+      a: best.a, b: best.b, se_b: Number.isFinite(best.seB) ? +best.seB.toFixed(1) : null,
+      at200: at(200), at500: at(500), at800: at(800), h500: healthAt(500), h800: healthAt(800),
+      ci500: b500, ci800: b800,
+      cyclesTo80, n,
+      candidates: cands.map(c => ({ model:c.name, aicc:+c.aicc.toFixed(1), r2:+c.r2.toFixed(3) }))
+    };
+  },
+
+  /* 数据可信度：5 个分项 */
+  /* 数据可信度 v2：七因子（新增 时间跨度 / 与系统容量一致性） */
+  confidence(ctx){
+    const { samples, hours, tempOut, noiseMah, roundsN, evOk, days, consistency } = ctx;
+    const parts = [];
+    const expect = Math.max(1, (hours*3600) / 60);
+    const completeness = Math.max(0, Math.min(1, samples / expect));
+    parts.push({ k:'采样完整', v: completeness, w: 25 });
+    parts.push({ k:'时间跨度', v: Math.max(0, Math.min(1, (days || 0)/7)), w: 10 });
+    parts.push({ k:'温度合规', v: Math.max(0, 1 - (tempOut||0)), w: 12 });
+    parts.push({ k:'电流稳定', v: Math.max(0, Math.min(1, 1 - (noiseMah||0)/120)), w: 13 });
+    parts.push({ k:'标定轮次', v: Math.max(0, Math.min(1, (roundsN||0)/20)), w: 20 });
+    parts.push({ k:'容量一致', v: consistency == null ? 0.6 : Math.max(0, Math.min(1, consistency)), w: 10 });
+    parts.push({ k:'证据链', v: evOk ? 1 : 0.3, w: 10 });
+    const score = Math.round(parts.reduce((s,p)=>s + p.v*p.w, 0));
+    return { score: Math.max(0, Math.min(100, score)), parts: parts.map(p => ({ k:p.k, v:+(p.v*100).toFixed(0), w:p.w })) };
+  },
+
+  /* 剩余使用时间预测：按小时习惯分桶加权
+     点格式: [ts, soc, curr_mA, pwr_mW, temp_C, cpu_MHz, gpu_MHz, volt_V] */
+  /* 剩余使用时长 v2：分亮屏/熄屏、排除充电段、给出乐观/保守区间
+     点格式: [ts, soc, curr_mA, pwr_mW, temp_C, cpu_MHz, gpu_MHz, volt_V] */
+  predictUsage(points, capUah, socNow, screenOn){
+    if (!points || points.length < 20 || !capUah) return { ok:false };
+    const onB = new Array(24).fill(0).map(()=>[]);
+    const offB = new Array(24).fill(0).map(()=>[]);
+    for (const p of points){
+      const ts = p[0], pw = Math.abs(p[3] || 0);
+      if (!(pw > 1 && pw < 30000)) continue;
+      if (p[2] > 0) continue;                       // 充电段排除（标准符号：正=充）
+      const hh = new Date(ts*1000).getHours();
+      // 用亮度/flag 无法直接得到，近似：功率 > 800mW 视为亮屏使用
+      (pw > 800 ? onB : offB)[hh].push(pw * 1000);  // mW → µW
+    }
+    const med = a => a.length ? this.median(a) : null;
+    const hourlyOn = onB.map(med), hourlyOff = offB.map(med);
+    const onVals = hourlyOn.filter(Boolean), offVals = hourlyOff.filter(Boolean);
+    const dayOn  = onVals.length ? this.mean(onVals) : null;
+    const dayOff = offVals.length ? this.mean(offVals) : null;
+    const now = new Date();
+    const pick = hh => (screenOn === false ? (hourlyOff[hh] || dayOff) : (hourlyOn[hh] || dayOn)) || dayOn || dayOff;
+    const avgFor = (startH, count, w) => {
+      let s = 0, sw = 0;
+      for (let k = 0; k < count; k++){
+        const hh = (startH + k) % 24;
+        const v = pick(hh);
+        if (!v) continue;
+        s += v * w; sw += w;
+      }
+      return sw ? s/sw : 0;
+    };
+    const pNear = avgFor(now.getHours(), 6, 1.35) || 0;
+    const pFar  = avgFor(now.getHours(), 24, 1.0) || 0;
+    const pMean = pNear && pFar ? (pNear*0.6 + pFar*0.4) : (pNear || pFar);
+    if (!pMean) return { ok:false };
+    const usableUah = Math.max(0, capUah * (socNow - 5) / 100);
+    const vNomV = 3.85;
+    const hours = (usableUah * vNomV) / Math.max(1, pMean);
+    // 乐观/保守：功率 ±25%
+    const hoursFast = (usableUah * vNomV) / Math.max(1, pMean*1.25);
+    const hoursSlow = (usableUah * vNomV) / Math.max(1, pMean*0.75);
+    return {
+      ok:true, hours: +hours.toFixed(1),
+      hours_min: +hoursFast.toFixed(1), hours_max: +hoursSlow.toFixed(1),
+      avg_mw: +(pMean/1000).toFixed(0),
+      on_mw: dayOn ? +(dayOn/1000).toFixed(0) : null,
+      off_mw: dayOff ? +(dayOff/1000).toFixed(0) : null,
+      hourly_mw: hourlyOn.map((v,i) => {
+        const x = v || hourlyOff[i];
+        return x ? +(x/1000).toFixed(0) : null;
+      })
+    };
+  },
+
+  /* 芯片/整机功耗统计
+     点格式: [ts, soc, curr_mA, pwr_mW, temp_C, cpu_MHz, gpu_MHz, volt_V]
+     baseUw 为基线（µW），内部换算为 mW 后与功率同量纲比较 */
+  powerStats(points, baseUw){
+    const ps = points.map(p => Math.abs(p[3] || 0)).filter(v => v > 0);   // mW
+    if (!ps.length) return { ok:false };
+    const s = ps.slice().sort((a,b)=>a-b);
+    const q = x => this.quantile(s, x);
+    const baseMw = baseUw > 0 ? baseUw / 1000 : q(0.05);
+    const chip = s.map(v => Math.max(0, v - baseMw));
+    return {
+      ok:true, n: ps.length,
+      avg_mw: +this.mean(ps).toFixed(0),
+      min_mw: +s[0].toFixed(0),
+      p50_mw: +q(.5).toFixed(0),
+      p95_mw: +q(.95).toFixed(0),
+      max_mw: +s[s.length-1].toFixed(0),
+      chip_avg_mw: +this.mean(chip).toFixed(0),
+      chip_max_mw: +Math.max(...chip).toFixed(0),
+      base_mw: +baseMw.toFixed(0)
+    };
+  },
+
+  /* 电池健康度综合评分 */
+  healthScore(cap, design, cycle, r25, tempAvg){
+    if (!cap || !design) return null;
+    const soh = cap/design*100;
+    let score = 100;
+    score -= Math.max(0, (100 - soh)) * 0.9;
+    if (cycle) score -= Math.min(20, cycle/50);
+    if (r25) score -= Math.max(0, Math.min(15, (r25 - 60)/4));
+    if (tempAvg) score -= Math.max(0, Math.min(10, (tempAvg - 350)/10));
+    return { soh:+soh.toFixed(1), score: Math.max(0, Math.min(100, Math.round(score))) };
+  }
+};
+
+/* ================= 轻量绘图器 ================= */
+const Chart = {
+  dpr(cv){
+    const r = window.devicePixelRatio || 1;
+    const w = cv.clientWidth || cv.parentElement.clientWidth || 320;
+    const hh = parseInt(cv.getAttribute('data-h') || '150', 10);
+    cv.width = Math.round(w * r); cv.height = Math.round(hh * r);
+    cv.style.height = hh + 'px';
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(r, 0, 0, r, 0, 0);
+    return { ctx, w, h: hh };
+  },
+  draw(cv, cfg){
+    const { ctx, w, h: H } = this.dpr(cv);
+    ctx.clearRect(0, 0, w, H);
+    const pad = { l: (cfg.padLeft || 46), r: 12, t: 12, b: 22 };
+    const W = w - pad.l - pad.r, H2 = H - pad.t - pad.b;
+    const sers = (cfg.series || []).filter(s => s.points && s.points.length);
+    if (!sers.length){
+      ctx.fillStyle = '#41536a'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('暂无数据', w/2, H/2);
+      return;
+    }
+    let xs = [], ys = [];
+    sers.forEach(s => s.points.forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+    let minX = Math.min(...xs), maxX = Math.max(...xs);
+    let minY = cfg.yMin != null ? cfg.yMin : Math.min(...ys);
+    let maxY = cfg.yMax != null ? cfg.yMax : Math.max(...ys);
+    if (minX === maxX){ minX -= 60; maxX += 60; }
+    if (minY === maxY){ minY -= 1; maxY += 1; }
+    const rng = maxY - minY;
+    if (cfg.yMin == null) minY -= rng * 0.12;
+    if (cfg.yMax == null) maxY += rng * 0.12;
+    const X = v => pad.l + (v - minX) / (maxX - minX) * W;
+    const Y = v => pad.t + H2 - (v - minY) / (maxY - minY) * H2;
+
+    // 网格
+    ctx.strokeStyle = 'rgba(34,48,63,.9)'; ctx.lineWidth = 1;
+    ctx.fillStyle = '#5f7186'; ctx.font = '10px sans-serif'; ctx.textAlign = 'right';
+    const gy = cfg.yTicks || 4;
+    for (let i = 0; i <= gy; i++){
+      const v = minY + (maxY - minY) * i / gy;
+      const y = Y(v);
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + W, y); ctx.stroke();
+      const label = cfg.yFmt ? cfg.yFmt(v) : (v >= 1000 ? (v/1000).toFixed(0)+'k' : v.toFixed(0));
+      ctx.fillText(label, pad.l - 5, y + 3);
+    }
+    // 时间刻度
+    ctx.textAlign = 'center';
+    const gx = cfg.xTicks || 3;
+    for (let i = 0; i <= gx; i++){
+      const v = minX + (maxX - minX) * i / gx;
+      const x = X(v);
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + H2); ctx.strokeStyle = 'rgba(34,48,63,.45)'; ctx.stroke();
+      ctx.fillStyle = '#5f7186';
+      ctx.fillText(fmt.ts(v), Math.min(w - 16, Math.max(pad.l + 8, x)), H - 6);
+    }
+
+    // 线
+    sers.forEach(s => {
+      const pts = s.points;
+      if (s.fill){
+        const g = ctx.createLinearGradient(0, pad.t, 0, pad.t + H2);
+        g.addColorStop(0, s.fill); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.beginPath();
+        ctx.moveTo(X(pts[0][0]), pad.t + H2);
+        pts.forEach(p => ctx.lineTo(X(p[0]), Y(p[1])));
+        ctx.lineTo(X(pts[pts.length-1][0]), pad.t + H2);
+        ctx.closePath(); ctx.fillStyle = g; ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.strokeStyle = s.color || '#4ea1ff';
+      ctx.lineWidth = s.width || 1.8;
+      ctx.lineJoin = 'round';
+      pts.forEach((p, i) => { const x = X(p[0]), y = Y(p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.stroke();
+      if (s.dots){
+        ctx.fillStyle = s.color || '#4ea1ff';
+        pts.forEach(p => { ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 2.2, 0, 7); ctx.fill(); });
+      }
+    });
+  }
+};
+
+/* ================= 全局状态 ================= */
+const S = {
+  boot: false, bridge: null, dev: {}, status: null, series: [], seriesHours: 6,
+  batt: null, chip: null, rounds: [], roundsMeta: null, ev: null, logs: [], cfgText: '',
+  ai: null, usage: null, health: null, conf: null, decay: null, loading: {}, lastTs: 0,
+  view: 'home', timer: null, heavyAt: 0
+};
+
+function setLoading(k, v){ S.loading[k] = v; }
+
+async function refreshStatus(){
+  setLoading('status', true);
+  try {
+    const j = await ctlJson('status');
+    if (j){ S.status = j; S.dev = j.dev || S.dev; $('#hdSub').textContent =
+      (S.dev.product || '未知机型') + ' · ' + (S.dev.soc_hint || '骁龙') + ' · ' +
+      (S.channel === 'http' ? 'HTTP' : (S.channel === 'static' ? '快照' : (Host ? EXEC_FORMS[execForm].name : '桥'))) + ' · ' + fmt.ts(j.ts); }
+    const on = j && Number(j.daemon) === 1;
+    const p = $('#pillDaemon');
+    p.textContent = on ? '采集中' : '已停止';
+    p.className = 'pill ' + (on ? 'on' : 'off');
+  } catch(e){
+    const p = $('#pillDaemon');
+    p.textContent = S.channel === 'http' ? 'HTTP 断开' : (Host ? '桥接异常' : '无桥接');
+    p.className = 'pill off';
+    throw e;
+  } finally { setLoading('status', false); }
+}
+
+async function refreshSeries(){
+  setLoading('series', true);
+  try {
+    const j = await ctlJson('series ' + S.seriesHours + ' 720');
+    if (j && j.points){ S.series = j.points; }
+  } catch(e){} finally { setLoading('series', false); }
+}
+
+async function refreshBatt(){
+  setLoading('batt', true);
+  try {
+    const j = await ctlJson('batt');
+    if (j){
+      S.batt = j;
+      S.rounds = (j.rounds && j.rounds.rounds) || [];
+      S.roundsMeta = j.rounds;
+      S.ev = j.evidence;
+    }
+  } catch(e){} finally { setLoading('batt', false); }
+}
+
+async function refreshChip(){
+  setLoading('chip', true);
+  try {
+    const j = await ctlJson('chip 24');
+    if (j) S.chip = j;
+  } catch(e){} finally { setLoading('chip', false); }
+}
+
+async function refreshLogs(){
+  try {
+    const j = await ctlJson('logs list 8');
+    if (j && j.grabs) S.logs = j.grabs;
+  } catch(e){}
+}
+
+async function refreshHeavy(){
+  S.heavyAt = Date.now();
+  await Promise.all([refreshSeries(), refreshBatt(), refreshChip(), refreshLogs()]);
+  computeDerived();
+  renderView(S.view);
+}
+
+function computeDerived(){
+  const pts = S.series || [];
+  const capUah = (S.health && S.health.capUah) || (S.batt && S.batt.full_uah) || (S.rounds.length ? Algo.capacity(S.rounds).cap_uah : 0);
+  const design = (S.batt && S.batt.design_uah) || 0;
+  const capRes = Algo.capacity(S.rounds);
+  S.capRes = capRes;
+  const cap = capRes.ok ? capRes.cap_uah : (S.batt ? S.batt.full_uah : 0);
+  const cycleEq = Algo.cycleEquivalent(pts);
+  const res = Algo.resistance(pts);
+  const decay = Algo.decay(S.rounds, design);
+  const usage = Algo.predictUsage(pts, cap, S.status ? S.status.batt.soc : 50,
+    S.status && S.status.sys ? S.status.sys.screen === 1 : undefined);
+  const chip = Algo.powerStats(pts, S.status ? S.status.batt.base_uw : 0);
+  const tempAvg = pts.length ? Algo.mean(pts.map(p => p[5])) : null;
+  const noise = (() => {
+    const q = pts.map(p => p[2]).filter(v => isFinite(v));
+    if (q.length < 10) return null;
+    const d = []; for (let i = 1; i < q.length; i++) d.push(Math.abs(q[i]-q[i-1]));
+    return Algo.median(d) / 1000;  // mA
+  })();
+  const hours = pts.length > 1 ? (pts[pts.length-1][0] - pts[0][0])/3600 : 0;
+  const evOk = S.ev && (S.ev.ok === true || S.ev.ok === 'true');
+  const daySpan = pts.length > 1 ? (pts[pts.length-1][0] - pts[0][0])/86400 : 0;
+  const sysFull = S.batt ? S.batt.full_uah : 0;
+  const consistency = (cap > 0 && sysFull > 0)
+    ? Math.max(0, 1 - Math.abs(cap - sysFull)/sysFull/0.25) : null;
+  const conf = Algo.confidence({
+    samples: pts.length, hours: Math.max(hours, .05),
+    tempOut: tempAvg ? Math.max(0, (tempAvg - 420)/100) : 0,
+    noiseMah: noise || 40, roundsN: S.rounds.length, evOk,
+    days: daySpan, consistency
+  });
+  const hs = Algo.healthScore(cap, design, S.batt ? S.batt.cycle : 0, res.ok ? res.r25_mohm : null, tempAvg);
+  S.decay = decay; S.usage = usage; S.chipStats = chip; S.res = res; S.cycleEq = cycleEq;
+  S.conf = conf; S.health = { capUah: cap, design, ...(hs || {}), tempAvg };
+}
+
+/* ================= 渲染：通用组件 ================= */
+function kv(k, v, cls){ return h('div', { class:'kv' }, h('span', { class:'k' }, k), h('span', { class:'v ' + (cls||'') }, (v == null ? '--' : v))); }
+function kpi(k, v, unit, desc){
+  return h('div', { class:'kpi' },
+    h('div', { class:'k' }, k),
+    h('div', { class:'v' }, v, unit ? h('small', null, unit) : null),
+    desc ? h('div', { class:'d' }, desc) : null);
+}
+function bar(pct, cls){
+  return h('div', { class:'bar ' + (cls||'') }, h('i', { style:'width:' + Math.max(0, Math.min(100, pct)) + '%' }));
+}
+function gauge(pct, label, sub){
+  const R = 52, C = 2*Math.PI*R, off = C * (1 - Math.max(0, Math.min(100, pct))/100);
+  const col = pct > 60 ? '#3ddc84' : pct > 30 ? '#ffb84d' : '#ff5d5d';
+  const div = h('div', { class:'gauge' });
+  div.innerHTML = '<svg viewBox="0 0 120 120" width="118" height="118">' +
+    '<circle cx="60" cy="60" r="' + R + '" stroke="#1b2634" stroke-width="10" fill="none"/>' +
+    '<circle cx="60" cy="60" r="' + R + '" stroke="' + col + '" stroke-width="10" fill="none" ' +
+    'stroke-linecap="round" stroke-dasharray="' + C + '" stroke-dashoffset="' + off + '"/></svg>' +
+    '<div class="c"><b style="color:' + col + '">' + label + '</b><span>' + (sub||'') + '</span></div>';
+  return div;
+}
+function card(title, right, ...kids){
+  return h('div', { class:'card' },
+    h('h3', null, title, right ? h('span', { class:'r' }, right) : null), ...kids);
+}
+function canvasBox(hh, id){
+  return h('canvas', { 'data-h': hh, id: id || null });
+}
+
+/* ================= 视图：概览 ================= */
+function viewHome(){
+  const root = $('#v-home'); root.innerHTML = '';
+  if (!S.status){
+    const why = (!Host ? '无 ksu 桥接' : (httpMode ? 'HTTP 无响应' : '桥接不可用'))
+      + ' | httpMode=' + httpMode + ' | proto=' + location.protocol + ':' + location.port
+      + ' | base=' + (typeof HTTP_BASE === 'string' ? (HTTP_BASE || '(同源)') : '未定义')
+      + (S.lastErr ? ' | err=' + S.lastErr : '')
+      + (S.lastExecErr ? ' | exec=' + S.lastExecErr : '');
+    root.appendChild(h('div', { class:'warnbox', style:'margin-bottom:10px' }, '读取失败：' + why));
+    if (typeof execProbeLog !== 'undefined' && execProbeLog){
+      root.appendChild(h('div', { class:'card', html: '<h3>桥接探测</h3><pre class="log">' +
+        String(execProbeLog).replace(/</g, '&lt;') + '</pre>' }));
+    }
+    root.appendChild(h('div', { class:'card' },
+      h('div', { class:'small dim' },
+        '本模块内置本地 HTTP 通道（127.0.0.1:8899）。切换后所有请求同源，不再依赖 ksu.exec，也不需要 root 授权。'),
+      h('div', { class:'grid g2', style:'margin-top:10px' },
+        h('button', { class:'btn pri', onclick: () => {
+          location.replace('http://127.0.0.1:8899/?t=' + Date.now());
+        } }, '切换到 HTTP 模式'),
+        h('a', { class:'btn', href: 'http://127.0.0.1:8899/?t=' + Date.now(), target: '_blank',
+                 style: 'text-align:center;text-decoration:none;line-height:22px' }, '用浏览器打开')),
+      h('div', { class:'hint', style:'margin-top:10px' },
+        '若都打不开：执行 sh scripts/httpd.sh start 后重试；或到「更多 → 连接诊断」查看 exec 探测结果。')));
+    return;
+  }
+  if (S.staticMode){
+    root.appendChild(h('div', { class:'okbox', style:'margin-bottom:10px' },
+      '静态快照模式：数据由守护写入模块 webroot（每 15 秒刷新）。读取全部可用；' +
+      '切换模式 / 调频等控制操作请点下方按钮切到 HTTP 模式，或在浏览器打开 127.0.0.1:8899。',
+      h('div', { class:'grid g2', style:'margin-top:8px' },
+        h('button', { class:'btn', onclick: async () => {
+          try {
+            const ok = await httpInit();
+            if (ok){ toast('HTTP 可用，刷新中…'); location.replace('http://127.0.0.1:8899/?t=' + Date.now()); }
+            else toast('HTTP 不可用（容器内被 mixed content 拦），请用浏览器');
+          } catch(e){ toast('失败'); }
+        } }, '切到 HTTP 模式'),
+        h('button', { class:'btn', onclick: () => {
+          if (!confirm('尝试 exec 桥接？APatch 的 exec 是同步阻塞的，若 su 未授权页面可能卡住几秒。')) return;
+          staticTimer && clearInterval(staticTimer); staticTimer = null;
+          S.staticMode = false;
+          probeExec().then(ok => {
+            toast(ok ? ('桥接成功：' + EXEC_MODES.find(m=>m.id===execMode).name) : '桥接不可用');
+            if (ok){ execReady = true; S.channel = Host.name || 'exec'; refreshStatus().then(()=>renderView('home')).catch(()=>{}); }
+            else { S.staticMode = true; S.channel = 'static'; renderView('home'); startStaticRefresh(); }
+          }).catch(()=>{ S.staticMode = true; renderView('home'); startStaticRefresh(); });
+        } }, '尝试桥接'))));
+  }
+  // ---- 设备参数（首页）----
+  root.appendChild((function(){
+    try {
+      const d = (S.status && S.status.dev) || S.devinfo || {};
+      const hw = (S.profile && S.profile.hw) || {};
+      const pwr0 = S.power || {};
+      const rows = [
+        ['机型', d.device || ((d.brand || '') + ' ' + (d.model || '')) || hw.model || '--'],
+        ['SoC', d.soc_hint || hw.soc || '--'],
+        ['Android', (d.android ? ('Android ' + d.android + (d.sdk ? ' (SDK ' + d.sdk + ')' : '')) : '--')],
+        ['内存', d.mem_kb ? ((d.mem_kb / 1048576).toFixed(1) + ' GB') : (hw.mem_kb ? ((hw.mem_kb / 1048576).toFixed(1) + ' GB') : '--')],
+        ['GPU', (hw.gpu || d.gpu) ? ((hw.gpu || d.gpu) + (hw.gpu_levels ? ' · ' + hw.gpu_levels + ' 档' : '')) : '--'],
+        ['电池', pwr0.nominal_wh ? (pwr0.nominal_wh.toFixed(1) + ' Wh · ' + (pwr0.cells || 1) + ' 电芯') : '--']
+      ];
+      const cells = [];
+      for (let i = 0; i < rows.length; i += 2) {
+        const a = rows[i], b = rows[i+1];
+        cells.push(h('div', { class:'grid g2', style: i ? 'margin-top:6px' : '' },
+          h('div', null, h('div', { class:'small dim' }, a[0]), h('div', null, a[1])),
+          b ? h('div', null, h('div', { class:'small dim' }, b[0]), h('div', null, b[1])) : h('div', null)));
+      }
+      // CPU 拓扑
+      let topo = '';
+      try {
+        if (S.profile && S.profile.cpu) {
+          topo = 'CPU 拓扑：' + S.profile.cpu.map(c =>
+            c.policy + '(' + (c.cpus || '').split(',').length + '核@' + (c.hw_khz / 1000).toFixed(0) + 'MHz)').join(' ');
+        }
+      } catch(e){}
+      return h('div', { class:'card', 'data-homecard':'1', style:'margin-bottom:10px' },
+        h('div', { class:'card-head' }, h('h3', null, '设备参数'),
+          h('span', { class:'small dim' }, d.soc_hint || '')),
+        ...cells,
+        topo ? h('div', { class:'small dim', style:'margin-top:8px' }, topo) : null);
+    } catch(e){
+      console.error('homecard', e);
+      return h('div', null);
+    }
+  })());
+
+  // ---- 四项统计（平均功耗 / 已亮屏 / 理论亮屏 / 剩余估算）----
+  root.appendChild((function(){
+    try {
+      const sp = S.series || [];
+      const now = Date.now() / 1000;
+      const from = now - 24 * 3600;
+      const day = sp.filter(x => x[0] >= from);
+      // 采样间隔（秒）：相邻点时间差的均值
+      let dt = 10;
+      if (day.length > 2) {
+        let sum = 0, n = 0;
+        for (let i = 1; i < day.length; i++) {
+          const d = day[i][0] - day[i-1][0];
+          if (d > 0 && d < 600) { sum += d; n++; }
+        }
+        if (n) dt = sum / n;
+      }
+      // 亮屏时长 = 亮屏采样点数 × 间隔
+      const screenSec = day.filter(x => Number(x[10]) === 1).length * dt;
+      // 放电平均功率
+      const dis = day.filter(x => Number(x[12]) !== 1 && Number(x[3]) > 0);
+      const avgMw = dis.length
+        ? dis.reduce((a, x) => a + Number(x[3]), 0) / dis.length
+        : 0;
+      // 理论亮屏时间（按当前剩余能量 / 平均功耗）
+      const wh = (S.power && S.power.energy_wh) || 0;
+      const theoH = avgMw > 0 ? wh / (avgMw / 1000) : 0;
+      const usedH = screenSec / 3600;
+      const leftH = Math.max(0, theoH - usedH);
+
+      const fmtH = hh => {
+        if (!hh || !isFinite(hh)) return '--';
+        const H = Math.floor(hh), M = Math.round((hh - H) * 60);
+        return H + 'h' + (M ? M + 'm' : '');
+      };
+      const kpi = (k, v, sub) => h('div', { style:'flex:1;text-align:center;min-width:0' },
+        h('div', { style:'font-size:18px;font-weight:600;color:#4ea1ff' }, v),
+        h('div', { class:'small dim', style:'margin-top:2px' }, k),
+        sub ? h('div', { class:'small dim2', style:'font-size:10px' }, sub) : null);
+
+      return h('div', { class:'card', 'data-stats4':'1', style:'margin-bottom:10px' },
+        h('div', { style:'display:flex;gap:4px' },
+          kpi('平均功耗',
+              avgMw ? (avgMw / 1000).toFixed(2) + 'W'
+                : ((S.power && S.power.charging && S.power.pwr_in_uw) ? ((S.power.pwr_in_uw / 1e6).toFixed(2) + 'W') : '--'),
+              avgMw ? (dis.length + ' 放电样本') : (day.length ? '充电中' : '')),
+          kpi('已亮屏', fmtH(usedH), ''),
+          kpi('理论亮屏', fmtH(theoH), wh ? wh.toFixed(1) + 'Wh' : ''),
+          kpi('剩余估算', fmtH(leftH), '')),
+        h('div', { class:'small dim', style:'margin-top:8px;text-align:center' },
+          dis.length === 0 && day.length > 0
+            ? ('近 24 小时全在充电 · 无放电样本，功耗统计需拔电后才有数据')
+            : (day.length ? ('近 24 小时 · 采样间隔约 ' + Math.round(dt) + 's · ' + dis.length + ' 个放电样本') : '数据积累中')));
+    } catch(e){
+      return h('div', null);
+    }
+  })());
+
+  // ---- 设备参数卡（异步填充，失败不影响主渲染）----
+  try {
+    if (S.status && S.status.dev){
+      const dv = S.status.dev || {};
+      // 电芯配置卡
+      if (!box.querySelector('[data-cellcfg]')){
+        try {
+          const pw0 = S.power || {};
+          const curCells = pw0.cells || 1;
+          const src = pw0.cells_source || 'auto';
+          const okv = pw0.volt_ok !== false;
+          const mk = (v, lb) => h('button', {
+            class: 'btn' + ((src === 'auto' && v === 'auto') || (src === 'manual' && Number(v) === curCells) ? ' pri' : ''),
+            style: 'flex:1',
+            onclick: async (e) => {
+              e.target.disabled = true;
+              try {
+                const r = await ctlJson('config set BATT_CELLS ' + v);
+                toast(r && r.ok ? ('电芯数设为 ' + (v === 'auto' ? '自动' : v + ' 串')) : '设置失败');
+                S.power = null;
+                const p = await ctlJson('power').catch(()=>null);
+                if (p) S.power = p;
+              } catch(err){ toast('失败'); }
+              renderView('more');
+            }
+          }, lb);
+          const card = h('div', { class:'card', 'data-cellcfg':'1', style:'margin-bottom:10px' },
+            h('div', { class:'card-head' },
+              h('h3', null, '电芯配置'),
+              h('span', { class:'pill ' + (okv ? 'on' : 'off') }, okv ? '合理' : '异常')),
+            h('div', { class:'grid g2' },
+              h('div', null, h('div', { class:'small dim' }, '当前识别'),
+                h('div', null, curCells + ' 串（' + (src === 'auto' ? '自动' : '手动') + '）')),
+              h('div', null, h('div', { class:'small dim' }, '单芯电压'),
+                h('div', null, ((pw0.cell_volt_uv || 0)/1e6).toFixed(3) + ' V'))),
+            h('div', { class:'small dim', style:'margin-top:6px' },
+              okv ? '单芯电压在 3.0–4.5V 合理区间内。'
+                  : '单芯电压超出 3.0–4.5V，请手动指定电芯数纠正。'),
+            h('div', { class:'grid g4', style:'margin-top:10px' },
+              mk('auto', '自动'), mk('1', '1 串'), mk('2', '2 串'), mk('3', '3 串')),
+            h('div', { class:'hint', style:'margin-top:8px' },
+              '串联电芯（如 MIX4 的 2S）总电压是单芯的数倍，能量按单芯标称计算。自动识别依据 voltage_max_design，判错时手动指定即可。'));
+          const rc0 = box.querySelector('[data-runcard]');
+          if (rc0 && rc0.nextSibling) box.insertBefore(card, rc0.nextSibling);
+          else box.appendChild(card);
+        } catch(e){ console.error('cellcfg', e); }
+      }
+
+      if (!box.querySelector('[data-runcard]')){
+        const st0 = S.status || {}; const dev = st0.dev || {};
+        const on = Number(st0.daemon) === 1;
+        box.appendChild(h('div', { class:'card', 'data-runcard':'1', style:'margin-bottom:10px' },
+          h('div', { class:'row', style:'align-items:center;gap:12px' },
+            h('div', { style:'width:44px;height:44px;border-radius:14px;flex:0 0 auto;background:linear-gradient(140deg,#4ea1ff,#8b6cff);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;color:#fff' }, '濹'),
+            h('div', { style:'flex:1;min-width:0' },
+              h('div', { style:'font-size:16px;font-weight:600' }, '濹瑶调度'),
+              h('div', { class:'small dim' }, '能耗与容量实验室 · v2.0'))),
+          h('div', { class:'grid g2', style:'margin-top:10px' },
+            h('div', null, h('div', { class:'small dim' }, '采集状态'),
+              h('div', { class:'pill ' + (on ? 'on' : 'off'), style:'margin-top:4px;display:inline-block' }, on ? '采集中' : '已停止')),
+            h('div', null, h('div', { class:'small dim' }, '连接通道'),
+              h('div', { style:'margin-top:4px' }, S.channel || '--'))),
+          h('div', { class:'small dim', style:'margin-top:8px' },
+            (dev.device || dev.model || '') + ' · ' + (dev.soc_hint || ''))));
+      }
+
+      const card = h('div', { class:'card', 'data-devcard':'1', style:'margin-bottom:10px' },
+        h('div', { class:'card-head' }, h('h3', null, '设备参数'), h('span', { class:'small dim' }, dev.device || dev.model || '')),
+        h('div', { class:'grid g2' },
+          h('div', null, h('div', { class:'small dim' }, '机型'), h('div', { id:'dv-name' }, '--')),
+          h('div', null, h('div', { class:'small dim' }, 'SoC'), h('div', { id:'dv-soc' }, dev.soc_hint || '--'))),
+        h('div', { class:'grid g2', style:'margin-top:6px' },
+          h('div', null, h('div', { class:'small dim' }, 'Android'), h('div', { id:'dv-android' }, dev.android || '--')),
+          h('div', null, h('div', { class:'small dim' }, '内存'), h('div', { id:'dv-mem' }, '--'))),
+        h('div', { class:'grid g2', style:'margin-top:6px' },
+          h('div', null, h('div', { class:'small dim' }, 'GPU'), h('div', { id:'dv-gpu' }, '--')),
+          h('div', null, h('div', { class:'small dim' }, '屏幕'), h('div', { id:'dv-screen' }, '--'))),
+        h('div', { class:'grid g2', style:'margin-top:6px' },
+          h('div', null, h('div', { class:'small dim' }, '电池'), h('div', { id:'dv-batt' }, '--')),
+          h('div', null, h('div', { class:'small dim' }, '充电'), h('div', { id:'dv-charge' }, '--'))),
+        h('div', { class:'small dim', style:'margin-top:8px', id:'dv-cpu' }, 'CPU 拓扑：--'));
+      root.appendChild(card);
+      // 已缓存则直接用缓存填，否则异步补齐
+      if (S.profile){
+        try {
+          const pf = S.profile;
+          if (pf.hw){
+            const u = (id, v) => { const el = document.getElementById(id); if (el && v) el.textContent = v; };
+            u('dv-name', (pf.hw.brand || '') + ' ' + (pf.hw.model || ''));
+            u('dv-soc', pf.hw.soc || '');
+            u('dv-android', 'Android ' + (pf.hw.android || '') + ' (SDK ' + (pf.hw.sdk || '') + ')');
+            u('dv-mem', ((pf.hw.mem_kb || 0) / 1048576).toFixed(1) + ' GB');
+            u('dv-gpu', (pf.hw.gpu || '') + (pf.hw.gpu_levels ? ' · ' + pf.hw.gpu_levels + ' 档' : ''));
+            if (pf.cpu && pf.cpu.length){
+              u('dv-cpu', 'CPU 拓扑：' + pf.cpu.map(c => c.policy + '(' + (c.cpus || '').split(',').length + '核@' + (c.hw_khz / 1000).toFixed(0) + 'MHz)').join(' '));
+            }
+          }
+        } catch(e){}
+      }
+      if (!S.profile) (async () => {
+        try {
+          const pf = await ctlJson('profile show');
+      if (!_genAlive(_g)) return;
+          S.profile = pf;
+          if (pf && pf.hw){
+            const u = (id, v) => { const el = document.getElementById(id); if (el && v) el.textContent = v; };
+            u('dv-name', (pf.hw.brand || '') + ' ' + (pf.hw.model || ''));
+            u('dv-soc', pf.hw.soc || '');
+            u('dv-android', 'Android ' + (pf.hw.android || '') + ' (SDK ' + (pf.hw.sdk || '') + ')');
+            u('dv-mem', ((pf.hw.mem_kb || 0) / 1048576).toFixed(1) + ' GB');
+            u('dv-gpu', (pf.hw.gpu || '') + (pf.hw.gpu_levels ? ' · ' + pf.hw.gpu_levels + ' 档' : ''));
+            if (pf.cpu && pf.cpu.length){
+              u('dv-cpu', 'CPU 拓扑：' + pf.cpu.map(c => c.policy + '(' + (c.cpus || '').split(',').length + '核@' + (c.hw_khz / 1000).toFixed(0) + 'MHz)').join(' '));
+            }
+          }
+          const sc = await ctlJson('sched status');
+          if (sc && sc.soc){ const el = document.getElementById('dv-soc'); if (el) el.textContent = sc.soc; }
+          const pw = S.power || (await ctlJson('power'));
+          if (pw && pw.nominal_wh){
+            const el = document.getElementById('dv-batt');
+            if (el) el.textContent = (pw.nominal_wh).toFixed(1) + ' Wh · ' + (pw.cells || 1) + ' 电芯';
+          }
+        } catch(e){}
+      })();
+    }
+  } catch(e){ console.error('devcard', e); }
+
+  const b = S.status.batt, sy = S.status.sys, st = S.status;
+  const cap = (S.health && S.health.capUah) || b.full_uah;
+  const design = b.design_uah || S.health.design;
+  const soh = design ? (cap/design*100) : 0;
+  const pwrMw = Math.abs(b.pwr_uw || 0)/1000;          // mW
+  const pwrW  = pwrMw/1000;                             // W
+  const chipMw = Math.max(0, pwrMw - (st.batt.base_uw || 0)/1000);
+
+  root.appendChild(h('div', { class:'card hero' },
+    h('div', { class:'row', style:'gap:14px' },
+      gauge(b.soc, b.soc + '%', b.status),
+      h('div', { style:'flex:1;min-width:0' },
+        h('div', { class:'row between' },
+          h('div', { class:'big' },
+            fmt.v(b.volt_uv),
+            h('span', { class:'small dim' }, 'V'),
+            (S.power && S.power.cells > 1)
+              ? h('span', { class:'small dim', style:'margin-left:6px' },
+                  S.power.cells + 'S · 单芯 ' + ((S.power.cell_volt_uv || 0)/1e6).toFixed(2) + 'V')
+              : null),
+          h('div', { class:'tag ' + (b.curr_ua < 0 ? '' : 'ok') },
+            (b.curr_ua < 0 ? '放电 ' : '充电 ') + Math.abs(b.curr_ua/1e6).toFixed(2) + 'A')),
+        h('div', { class:'row', style:'gap:10px;margin-top:8px' },
+          h('div', null, h('div', { class:'k dim small' }, '功率'), h('b', null, pwrW.toFixed(2) + 'W')),
+          h('div', null, h('div', { class:'k dim small' }, '温度'), h('b', null, fmt.temp(b.temp_dc) + '°C')),
+          h('div', null, h('div', { class:'k dim small' }, '健康'), h('b', null, b.health || '--'))),
+        h('div', { class:'small dim2', style:'margin-top:6px' },
+          '满充 ' + fmt.mah(b.full_uah) + 'mAh · 设计 ' + fmt.mah(design) + 'mAh · ' + (b.cycle||0) + ' 循环' +
+          (b.cells > 1 ? ' · 双电芯' : ''))
+      ))));
+
+  root.appendChild(h('div', { class:'grid g4' },
+    kpi((S.power && S.power.charging) ? '充电功率' : '整机功耗',
+        (S.power && (S.power.pwr_in_uw != null || S.power.pwr_out_uw != null))
+          ? ((((S.power.charging ? S.power.pwr_in_uw : S.power.pwr_out_uw) || 0) / 1e6)).toFixed(2)
+          : pwrW.toFixed(2),
+        'W',
+        (S.power && S.power.charging) ? '电池端输入' : '电池端输出'),
+    kpi('芯片估算',
+        (S.power && S.power.chip_valid) ? ((S.power.chip_est_uw || 0) / 1000).toFixed(0) : '--',
+        'mW',
+        (S.power && S.power.chip_valid) ? '放电态·扣基线'
+          : ((S.power && S.power.charging) ? '充电中不可用' : '放电样本不足')),
+    kpi('SOH', soh ? soh.toFixed(1) : '--', '%', cap ? fmt.mah(cap)+'mAh' : '待标定'),
+    kpi('可用时长',
+        (S.power && S.power.avail_h != null && S.power.avail_h > 0) ? S.power.avail_h.toFixed(1) : '--',
+        (S.power && S.power.avail_h != null && S.power.avail_h > 0) ? 'h' : '',
+        (S.power && S.power.avail_h != null && S.power.avail_h > 0)
+          ? ((S.power.avail_h_lo != null ? S.power.avail_h_lo.toFixed(1) : '--') + '~'
+             + (S.power.avail_h_hi != null ? S.power.avail_h_hi.toFixed(1) : '--') + 'h · '
+             + ((S.power.dischg && S.power.dischg.samples) || 0) + ' 放电样本 · 中位 '
+             + ((((S.power.dischg && S.power.dischg.median_uw) || 0) / 1000)).toFixed(0) + 'mW')
+          : ((S.power && S.power.charging) ? '充电中，需放电数据' : '放电样本不足'))
+  ));
+
+  const curve = mustSeries();
+  const cv = canvasBox(132);
+  root.appendChild(card('近 6 小时功率', (S.loading.series ? '读取中' : ''),
+    cv, h('div', { class:'legend' }, ...chartLegend())));
+  setTimeout(() => drawPower(cv, curve, 6), 30);
+
+  const cmp = [];
+  cmp.push(kv('CPU 平均频率', (sy.cpu_avg_khz/1000).toFixed(0) + ' MHz'));
+  cmp.push(kv('CPU 峰值频率', (sy.cpu_max_khz/1000).toFixed(0) + ' MHz'));
+  cmp.push(kv('GPU', sy.gpu_khz ? (sy.gpu_khz/1000).toFixed(0) + ' MHz' + (sy.gpu_load ? ' · ' + sy.gpu_load + '%' : '') : '--'));
+  cmp.push(kv('负载 1min', (sy.load1_x100/100).toFixed(2)));
+  cmp.push(kv('可用内存', fmt.kb(sy.mem_avail_kb)));
+  cmp.push(kv('进程数', sy.procs));
+  cmp.push(kv('屏幕', sy.screen ? '亮 · ' + sy.bright : '灭'));
+  root.appendChild(card('运行状态', null, h('div', { class:'grid g2' }, ...cmp)));
+
+  const c2 = [];
+  c2.push(kv('今日放电', fmt.wh(st.dchg_uwh) + ' Wh'));
+  c2.push(kv('今日库仑', fmt.mah(st.dchg_uah) + ' mAh'));
+  c2.push(kv('等效循环', S.cycleEq != null ? S.cycleEq.toFixed(2) : '--'));
+  c2.push(kv('采样点数', st.samples || 0));
+  c2.push(kv('数据体积', (st.data_kb||0) + ' KB'));
+  c2.push(kv('证据链', (st.evidence||0) + ' 条 ' + (S.ev ? (S.ev.ok === true || S.ev.ok === 'true' ? '✓' : '✗') : '')));
+  root.appendChild(card('今日统计', null, h('div', { class:'grid g2' }, ...c2)));
+
+  if (S.conf){
+    root.appendChild(card('数据可信度', S.conf.score + ' / 100',
+      bar(S.conf.score, S.conf.score > 75 ? 'ok' : S.conf.score > 45 ? 'warn' : 'bad'),
+      h('div', { style:'margin-top:8px' },
+        ...S.conf.parts.map(p => kv(p.k + ' (' + p.w + '%)', p.v + '%')))));
+  }
+
+  const acts = h('div', { class:'grid g3', style:'margin-bottom:10px' },
+    h('button', { class:'btn', onclick: async e => {
+      e.target.disabled = true; e.target.textContent = '采样中…';
+      try { await ctl('sample now'); toast('已采样'); await refreshStatus(); renderView('home'); }
+      catch(err){ toast('失败：' + err.message); }
+      e.target.disabled = false; e.target.textContent = '立即采样';
+    } }, '立即采样'),
+    h('button', { class:'btn', onclick: async e => {
+      e.target.disabled = true; e.target.textContent = '抓取中…';
+      try { const r = await ctlJson('logs now'); toast(r && r.ok ? '已抓取日志' : '抓取失败'); await refreshLogs(); }
+      catch(err){ toast('失败：' + err.message); }
+      e.target.disabled = false; e.target.textContent = '抓取日志';
+    } }, '抓取日志'),
+    h('button', { class:'btn', onclick: async e => {
+      e.target.disabled = true; e.target.textContent = '生成中…';
+      try { const r = await ctlJson('diag'); toast(r && r.ok ? '诊断包：' + (r.tar || r.dir) : '失败'); }
+      catch(err){ toast('失败：' + err.message); }
+      e.target.disabled = false; e.target.textContent = '诊断包';
+    } }, '诊断包'));
+  root.appendChild(acts);
+
+  root.appendChild(h('div', { class:'hint', style:'padding:0 4px 8px' },
+    '数据目录：' + MOD + ' · 采样间隔 ' + ((S.status && S.status.samples) ? '自适应' : '60s') +
+    ' · 充电时自动快采（10s）'));
+}
+
+function mustSeries(){ return S.series || []; }
+
+
+/* ================= 视图：曲线 ================= */
+/* @@INJECT:power-chart */
+
+function viewChart(){
+  const root = $('#v-chart'); root.innerHTML = '';
+  const segH = h('div', { class:'seg' });
+  [6, 24, 72, 168].forEach(hh => {
+    const b = h('button', { class: (S.seriesHours === hh ? 'on' : ''), onclick: async () => {
+      S.seriesHours = hh; await refreshSeries(); computeDerived(); renderView('chart');
+    } }, hh === 6 ? '6 小时' : hh === 24 ? '24 小时' : hh === 72 ? '3 天' : '7 天');
+    segH.appendChild(b);
+  });
+  root.appendChild(card('时间范围', null, segH));
+
+  const pts = S.series || [];
+  const now = Date.now()/1000, from = now - S.seriesHours*3600;
+  const sub = pts.filter(p => p[0] >= from);
+  if (!sub.length){
+    root.appendChild(card('曲线', null, h('div', { class:'empty' },
+      '暂无数据。' + (S.status && Number(S.status.daemon) ? '采集守护刚启动，等待第一个采样点。' : '采集守护未运行，去「更多」启动。'))));
+    return;
+  }
+
+  const mk = (title, key, color, fmtY, fill) => {
+    const cv = canvasBox(190);
+    const data = sub.map(p => [p[0], key(p)]);
+    root.appendChild(card(title, null, cv, h('div', { class:'legend' },
+      h('span', null, h('i', { style:'background:' + color }), title.split('·')[0]))));
+    setTimeout(() => Chart.draw(cv, { series: [{ points: data, color, fill, width: 1.9 }],
+      yFmt: fmtY, padLeft: 46, yMin: 0, yMax: undefined }), 30);
+    return data.map(d => d[1]);
+  };
+
+  const pw = mk('功率', p => p[3], '#4ea1ff', v => v >= 1000 ? (v/1000).toFixed(1)+'W' : v.toFixed(0)+'mW', 'rgba(78,161,255,.22)');
+  const cu = mk('电流', p => p[2], '#7c5cff', v => (v >= 0 ? '+' : '') + v.toFixed(0), null);
+  const tp = mk('温度', p => p[4], '#ff9f43', v => v.toFixed(0) + '°', null);
+  const cpu = mk('CPU 平均频率', p => p[5], '#3ddc84', v => v.toFixed(0), null);
+
+  const stat = (name, arr) => {
+    const v = arr.filter(isFinite);
+    if (!v.length) return null;
+    const s = v.slice().sort((a,b)=>a-b);
+    return h('div', { class:'item' },
+      h('div', { class:'t' }, name),
+      h('div', { class:'s' }, '均 ' + (Algo.mean(v)).toFixed(1) + ' · 峰 ' + s[s.length-1].toFixed(1) +
+        ' · 谷 ' + s[0].toFixed(1) + ' · P95 ' + Algo.quantile(s, .95).toFixed(1)));
+  };
+  root.appendChild(card('区间统计', sub.length + ' 点',
+    h('div', { class:'list' }, ...[stat('功率', pw), stat('电流', cu), stat('温度', tp), stat('CPU 频率', cpu)].filter(Boolean))));
+
+  root.appendChild(card('采样明细（最近 12 条）', null,
+    h('div', { class:'scrollx' }, h('table', { class:'mini' },
+      h('thead', null, h('tr', null, ...['时间','电量','电流mA','功率mW','温度','CPU MHz'].map(x => h('th', null, x)))),
+      h('tbody', null, ...sub.slice(-12).reverse().map(p => h('tr', null,
+        h('td', null, fmt.ts(p[0])), h('td', null, p[1] + '%'),
+        h('td', null, p[2].toFixed(0)), h('td', null, p[3].toFixed(0)),
+        h('td', null, p[4].toFixed(1)), h('td', null, p[5].toFixed(0)))))))));
+}
+
+/* ================= 视图：电池 ================= */
+function viewBatt(){
+  const root = $('#v-batt'); root.innerHTML = '';
+  const b = (S.batt) || {};
+  const cap = S.health ? S.health.capUah : b.full_uah;
+  const design = b.design_uah || (S.health && S.health.design) || 0;
+  const soh = design ? cap/design*100 : 0;
+  const res = S.res || {};
+
+  root.appendChild(h('div', { class:'card hero' },
+    h('div', { class:'row', style:'gap:14px' },
+      gauge(soh || 50, soh ? soh.toFixed(0) + '%' : '--', 'SOH'),
+      h('div', { style:'flex:1' },
+        h('div', { class:'row between' },
+          h('div', null, h('div', { class:'k dim small' }, '当前容量（估计）'),
+            h('b', { class:'big' }, cap ? fmt.mah(cap) : '--', h('span', { class:'small dim' }, ' mAh'))),
+          h('div', { style:'text-align:right' }, h('div', { class:'k dim small' }, '设计容量'),
+            h('b', null, design ? fmt.mah(design) : '--', h('span', { class:'small dim' }, ' mAh')))),
+        h('div', { style:'margin-top:8px' },
+          bar(soh, soh > 85 ? 'ok' : soh > 70 ? 'warn' : 'bad'),
+          h('div', { class:'small dim2', style:'margin-top:4px' },
+            '健康评分 ' + (S.health && S.health.score != null ? S.health.score : '--') + ' / 100 · ' +
+            '系统报告 ' + (b.health || '--')))))));
+
+  const rows = [
+    ['循环次数（系统）', (b.cycle || 0) + ' 次'],
+    ['等效循环（采样期）', S.cycleEq != null ? S.cycleEq.toFixed(2) : '--'],
+    ['内阻 R (实测)', res.ok ? res.r_mohm + ' mΩ · n=' + res.n : '样本不足'],
+    ['内阻 R25 (温补)', res.ok ? res.r25_mohm + ' mΩ' : '--'],
+    ['电池温度', b.temp_dc != null ? fmt.temp(b.temp_dc) + ' °C' : '--'],
+    ['电芯数', (b.cells || 1) + ' 芯'],
+    ['技术', b.tech || '--']
+  ];
+  root.appendChild(card('电池参数', null, h('div', null, ...rows.map(r => kv(r[0], r[1])))));
+
+  // ---- 标定 ----
+  const meta = S.roundsMeta || {};
+  const total = meta.max_rounds || 20;
+  const done = (meta.rounds != null ? meta.rounds : S.rounds.length) || 0;
+  const calState = meta.state || 'idle';
+  const stateText = { idle:'待机（等满充）', armed:'已武装（满充静置中）', discharging:'放电采样中', done:'已完成', stopped:'已停止' }[calState] || calState;
+  const btns = h('div', { class:'grid g3', style:'margin-top:10px' },
+    h('button', { class:'btn pri', onclick: async e => {
+      e.target.disabled = true;
+      const r = await ctlJson('calib start'); toast(r && r.ok ? '已启动标定' : '启动失败');
+      await refreshBatt(); computeDerived(); renderView('batt');
+    } }, '开始标定'),
+    h('button', { class:'btn', onclick: async e => {
+      e.target.disabled = true;
+      const r = await ctlJson('calib stop'); toast(r && r.ok ? '已停止' : '失败');
+      await refreshBatt(); computeDerived(); renderView('batt');
+    } }, '停止'),
+    h('button', { class:'btn danger', onclick: async () => {
+      if (!confirm('清空全部标定轮次？此操作不可恢复（会写入证据链）')) return;
+      const r = await ctlJson('calib reset'); toast(r && r.ok ? '已清空' : '失败');
+      await refreshBatt(); computeDerived(); renderView('batt');
+    } }, '重置'));
+  root.appendChild(card('容量标定（' + (done || 0) + '/' + total + ' 轮）', stateText,
+    h('div', { class:'small dim', style:'margin-bottom:6px' },
+      '流程：满充 → 静置 30 分钟自动武装 → 放电至 ' + (meta.target_soc || 5) + '% → 结算一轮。' +
+      '中途充电该轮作废。'),
+    bar(done/total*100, done >= total ? 'ok' : ''),
+    meta.active ? h('div', { class:'small dim2', style:'margin-top:8px' },
+      '进行中：起始 ' + meta.active.start_soc + '% → 当前 ' + meta.active.last_soc + '%，已积分 ' +
+      fmt.mah(meta.active.q_int) + ' mAh / ' + fmt.wh(meta.active.e_int) + ' Wh，样本 ' + meta.active.n) : null,
+    btns));
+
+  if (S.rounds.length){
+    const capRes = S.capRes || Algo.capacity(S.rounds);
+    root.appendChild(card('容量估计', capRes.ok ? capRes.conf + ' 分' : '--',
+      h('div', { class:'row between' },
+        h('div', null, h('div', { class:'k dim small' }, '加权中位数'),
+          h('b', { class:'big' }, capRes.ok ? capRes.cap_mah : '--', h('span', { class:'small dim' }, ' mAh'))),
+        h('div', { style:'text-align:right' },
+          h('div', { class:'k dim small' }, '95% 区间'),
+          h('div', { class:'mono' }, capRes.ok ? (capRes.lo_uah/1000).toFixed(0) + ' ~ ' + (capRes.hi_uah/1000).toFixed(0) + ' mAh' : '--'),
+          h('div', { class:'small dim2' }, capRes.ok ? capRes.n + ' 轮有效 · 离散 ' + capRes.spread_pct + '%' : ''))),
+      h('div', { class:'hr' }),
+      h('div', { class:'scrollx' }, h('table', { class:'mini' },
+        h('thead', null, h('tr', null, ...['#','容量mAh','DoD','时长','均流mA','温度','样本','可信'].map(x => h('th', null, x)))),
+        h('tbody', null, ...S.rounds.slice(-12).reverse().map(r => h('tr', null,
+          h('td', null, r.round || '-'), h('td', null, (r.cap_uah/1000).toFixed(0)),
+          h('td', null, r.dod + '%'), h('td', null, fmt.dur(r.dur_s)),
+          h('td', null, (r.avg_i_ua/1000).toFixed(0)), h('td', null, (r.temp_dc/10).toFixed(1)),
+          h('td', null, r.samples), h('td', null, r.conf))))))));
+  }
+
+  // ---- 衰减预测 ----
+  const d = S.decay || {};
+  if (d.ok){
+    const cv = canvasBox(180);
+    root.appendChild(card('衰减预测', '模型 ' + d.model + ' · R² ' + d.r2,
+      h('div', { class:'grid g3', style:'margin-bottom:8px' },
+        kpi('500 循环', (d.at500/1000).toFixed(0), 'mAh', d.h500 ? d.h500.toFixed(1) + '% SOH' : ''),
+        kpi('800 循环', (d.at800/1000).toFixed(0), 'mAh', d.h800 ? d.h800.toFixed(1) + '% SOH' : ''),
+        kpi('到达 80%', d.cyclesTo80 ? d.cyclesTo80 : '>3000', '次', '预测')),
+      cv));
+    setTimeout(() => {
+      const pts = S.rounds.filter(r => r.cycle != null).map(r => [r.cycle, r.cap_uah/1000]);
+      const fit = [];
+      const maxC = Math.max(600, ...pts.map(p=>p[0]));
+      for (let c = 0; c <= maxC; c += 10){
+        const y = d.a && d.b != null ? (d.model === 'power' ? d.a*Math.pow(Math.max(1,c), d.b) : d.a + d.b*c) : null;
+        if (y && y > 0) fit.push([c, y/1000]);
+      }
+      Chart.draw(cv, {
+        padLeft: 44,
+        series: [
+          { points: pts, color: '#4ea1ff', dots: true, width: 1.4 },
+          { points: fit, color: '#7c5cff', width: 2 }
+        ],
+        yFmt: v => v.toFixed(0)
+      });
+    }, 30);
+  } else {
+    root.appendChild(card('衰减预测', null,
+      h('div', { class:'empty' }, d.reason === 'need_3_points'
+        ? '至少需要 3 轮带循环数记录的标定才能拟合衰减（当前 ' + (d.n || 0) + ' 轮）。'
+        : '尚无足够数据。')));
+  }
+
+  if (S.conf) root.appendChild(card('数据可信度', S.conf.score + ' / 100',
+    bar(S.conf.score, S.conf.score > 75 ? 'ok' : S.conf.score > 45 ? 'warn' : 'bad'),
+    h('div', { style:'margin-top:8px' }, ...S.conf.parts.map(p => kv(p.k + ' (' + p.w + '%)', p.v + '%')))));
+}
+
+/* ================= 视图：芯片 ================= */
+function viewChip(){
+  const root = $('#v-chip'); root.innerHTML = '';
+  const st = S.chipStats || { ok:false };
+  const pts = S.series || [];
+  const base = S.status ? S.status.batt.base_uw : 0;
+
+  if (!pts.length){
+    root.appendChild(h('div', { class:'empty' }, '暂无采样数据，等待采集守护写入第一个点。'));
+  } else {
+    const cv = canvasBox(200);
+    root.appendChild(card('整机功率（24h）', st.ok ? st.n + ' 点' : '',
+      h('div', { class:'grid g4', style:'margin-bottom:8px' },
+        kpi('峰值', st.ok ? (st.max_mw/1000).toFixed(2) : '--', 'W', '整机'),
+        kpi('平均', st.ok ? (st.avg_mw/1000).toFixed(2) : '--', 'W', '整机'),
+        kpi('最低', st.ok ? (st.min_mw/1000).toFixed(2) : '--', 'W', '整机'),
+        kpi('P95', st.ok ? (st.p95_mw/1000).toFixed(2) : '--', 'W', '整机')),
+      cv));
+    setTimeout(() => {
+      const now = Date.now()/1000;
+      const d = pts.filter(p => p[0] >= now - 24*3600).map(p => [p[0], p[3]]);
+      Chart.draw(cv, { series: [{ points: d, color: '#4ea1ff', fill: 'rgba(78,161,255,.22)' }],
+        yFmt: v => v >= 1000 ? (v/1000).toFixed(1)+'W' : v.toFixed(0)+'mW', yMin: 0 });
+    }, 30);
+
+    const chipCard = card('芯片功耗估算', '扣除基线', h('div', { class:'grid g3' },
+      kpi('芯片峰值', st.ok ? st.chip_max_mw : '--', 'mW', '峰值-基线'),
+      kpi('芯片平均', st.ok ? st.chip_avg_mw : '--', 'mW', '平均-基线'),
+      kpi('基线', st.ok ? st.base_mw : (base/1000).toFixed(0), 'mW', '熄屏/低载 P5')
+    ), h('div', { class:'hint', style:'margin-top:8px' },
+      '说明：手机无法直接测芯片功耗，这里用「电池端总功率 − 基线功耗」估算；基线取样本 5% 分位，' +
+      '同时用于扣除屏幕/常驻系统开销。样本越久、亮度越稳定，估算越准。'));
+    root.appendChild(chipCard);
+
+    const cv2 = canvasBox(170);
+    root.appendChild(card('频率与负载', null, cv2,
+      h('div', { class:'legend' },
+        h('span', null, h('i', { style:'background:#3ddc84' }), 'CPU MHz'),
+        h('span', null, h('i', { style:'background:#ff9f43' }), 'GPU MHz'))));
+    setTimeout(() => {
+      const now = Date.now()/1000;
+      const s = pts.filter(p => p[0] >= now - 24*3600);
+      Chart.draw(cv2, { series: [
+        { points: s.map(p => [p[0], p[5]]), color:'#3ddc84', width: 1.6 },
+        { points: s.map(p => [p[0], p[6]]), color:'#ff9f43', width: 1.4 }
+      ], yMin: 0, yFmt: v => v.toFixed(0) });
+    }, 30);
+  }
+
+  // 调优探测与规则建议
+  const probeBox = h('div', { id:'probeBox' }, h('div', { class:'empty' }, '点下方按钮探测可调项'));
+  root.appendChild(card('调度可调项', null, probeBox,
+    h('div', { class:'grid g2', style:'margin-top:8px' },
+      h('button', { class:'btn', onclick: async e => {
+        e.target.disabled = true; e.target.textContent = '探测中…';
+        try { const j = await ctlJson('tune probe'); renderProbe(j); } catch(err){ toast('失败'); }
+        e.target.disabled = false; e.target.textContent = '探测';
+      } }, '探测'),
+      h('button', { class:'btn', onclick: async e => {
+        const acts = ruleActions();
+        if (!acts.length){ toast('当前无需调优'); return; }
+        const txt = acts.map(a => a.kind + ' ' + a.args + '  (' + a.why + ')').join('\n');
+        if (!confirm('将执行以下 ' + acts.length + ' 条动作：\n' + txt)) return;
+        try {
+          const f = await writeActions(acts);
+          const r = await ctlJson('tune apply ' + f);
+          toast(r ? ('已应用 ' + (r.applied || []).length + ' 条') : '失败');
+        } catch(err){ toast('失败：' + err.message); }
+      } }, '规则建议'))));
+
+  root.appendChild(card('回滚', '快照存在即可回滚',
+    h('button', { class:'btn danger', onclick: async () => {
+      if (!confirm('回滚上一次调优（恢复快照中的原值）？')) return;
+      const r = await ctlJson('tune revert'); toast(r && r.ok ? '已回滚 ' + r.restored + ' 项' : '无快照');
+    } }, '回滚上次调优')));
+}
+
+function renderProbe(j){
+  const box = $('#probeBox');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!j || !j.policies){ box.appendChild(h('div', { class:'empty' }, '探测失败')); return; }
+  j.policies.forEach(p => {
+    box.appendChild(h('div', { class:'item' },
+      h('div', { class:'t' }, p.name + '  ·  ' + (p.cpus ? 'cpu' + p.cpus : '')),
+      h('div', { class:'s' }, '上限 ' + (p.max/1000).toFixed(0) + 'MHz · 当前 ' + (p.cur/1000).toFixed(0) +
+        'MHz · ' + p.gov),
+      h('div', { class:'s dim2' }, '可用：' + (p.avail || '').split(' ').slice(0, 8).map(x => (x/1000).toFixed(0)).join(' / ') + (p.avail && p.avail.split(' ').length > 8 ? ' …' : ''))));
+  });
+  if (j.cpuset && j.cpuset.length){
+    box.appendChild(h('div', { class:'item' }, h('div', { class:'t' }, 'cpuset 分组'),
+      h('div', { class:'s' }, j.cpuset.slice(0, 8).map(c => c.name + '=' + c.cpus).join(' · '))));
+  }
+}
+
+/* 规则引擎：不依赖 AI 的保守建议 */
+function ruleActions(){
+  const acts = [];
+  const st = S.chipStats || {};
+  const b = S.status ? S.status.batt : null;
+  const temp = b ? b.temp_dc/10 : 0;
+  if (st.ok && st.p95_mw > 6000 && temp > 40){
+    acts.push({ id:'r1', kind:'maxfreq', args:'policy0 1800000', risk:'low',
+      why:'P95 ' + (st.p95_mw/1000).toFixed(1) + 'W 且温度 ' + temp.toFixed(1) + '°C，建议压一档大核上限' });
+  }
+  if (st.ok && st.base_mw > 900){
+    acts.push({ id:'r2', kind:'standby', args:'com.tencent.mm working_set', risk:'mid',
+      why:'基线功耗偏高（' + st.base_mw + 'mW），建议收紧高频应用待机桶' });
+  }
+  if (st.ok && st.chip_max_mw > 9000){
+    acts.push({ id:'r3', kind:'uclamp_max', args:'768', risk:'mid',
+      why:'芯片峰值 ' + st.chip_max_mw + 'mW，建议限制后台性能上限' });
+  }
+  return acts;
+}
+
+async function writeActions(acts){
+  const f = MOD + '/tune/webui_' + Date.now() + '.tsv';
+  let body = '';
+  acts.forEach((a, i) => { body += (a.id || ('a'+(i+1))) + '\t' + a.kind + '\t' + a.args + '\t' + (a.risk||'mid') + '\t' + (a.why||'') + '\n'; });
+  const b64 = btoa(unescape(encodeURIComponent(body)));
+  const r = await ctlJson('tune write ' + b64);
+  if (r && r.file) return r.file;
+  throw new Error('write actions failed');
+}
+
+/* ================= 外观：Soft Glass（借鉴 HyperLight SFG 参数语义） ================= */
+const GLASS_KEY = 'moyao-glass';
+const GLASS_DEF = { blur: 26, bright: 0.06, spec: 0.30, radius: 22, sat: 175, tint: '78,161,255', hl: false };
+const GLASS_TINTS = [
+  { n:'星蓝', v:'78,161,255' }, { n:'幻紫', v:'139,108,255' },
+  { n:'青碧', v:'61,220,132' }, { n:'暖橙', v:'255,159,67' },
+  { n:'蔷薇', v:'255,108,160' }, { n:'雾白', v:'200,214,232' }
+];
+
+function loadGlass(){
+  try { return Object.assign({}, GLASS_DEF, JSON.parse(localStorage.getItem(GLASS_KEY) || '{}')); }
+  catch(e){ return Object.assign({}, GLASS_DEF); }
+}
+function saveGlass(g){ try { localStorage.setItem(GLASS_KEY, JSON.stringify(g)); } catch(e){} }
+function applyGlass(g){
+  const r = document.documentElement.style;
+  r.setProperty('--glass-blur', g.blur + 'px');
+  r.setProperty('--glass-bright', String(g.bright));
+  r.setProperty('--glass-spec', String(g.spec));
+  r.setProperty('--glass-radius', g.radius + 'px');
+  r.setProperty('--glass-tint', g.tint);
+  r.setProperty('--glass-sat', g.sat + '%');
+}
+
+function glassCard(){
+  const g = loadGlass();
+  const root = h('div');
+  const preview = h('div', { class:'glass-preview' }, h('i'));
+
+  const mk = (label, key, min, max, step, fmtv) => {
+    const val = h('span', { class:'mono', style:'color:var(--txt)' }, fmtv(g[key]));
+    const rng = h('input', { type:'range', min, max, step, value: g[key] });
+    rng.addEventListener('input', () => {
+      g[key] = Number(rng.value);
+      val.textContent = fmtv(g[key]);
+      applyGlass(g);
+    });
+    return h('label', { class:'field' },
+      h('span', { class:'row between' }, h('span', null, label), val),
+      rng);
+  };
+
+  const tintRow = h('div', { style:'display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px' },
+    ...GLASS_TINTS.map(t => {
+      const b = h('button', { class:'btn', style:'flex:1;min-width:64px;padding:8px 6px;font-size:11px;min-height:34px' },
+        h('span', { style:'display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:rgb(' + t.v + ')' }), t.n);
+      b.addEventListener('click', () => { g.tint = t.v; applyGlass(g); saveGlass(g); toast('色调：' + t.n); });
+      return b;
+    }));
+
+  const hlSwitch = h('input', { type:'checkbox' });
+  hlSwitch.checked = !!g.hl;
+  hlSwitch.addEventListener('change', async () => {
+    g.hl = hlSwitch.checked;
+    if (g.hl){
+      try {
+        const m = await ctlJson('hl map');
+        if (m && m.available){
+          g.blur = Math.round(m.blur || g.blur);
+          g.bright = Number(m.bright || g.bright);
+          applyGlass(g); saveGlass(g); renderView('more');
+          toast('已跟随 HyperLight：blur ' + g.blur + 'px');
+        } else {
+          g.hl = false; hlSwitch.checked = false;
+          toast('未检测到 HyperLight（或未开启 Soft Glass）');
+        }
+      } catch(e){ g.hl = false; hlSwitch.checked = false; toast('读取失败：' + e.message); }
+    }
+    saveGlass(g);
+  });
+
+  root.appendChild(card('外观 · Soft Glass', '参数实时生效', 
+    preview,
+    mk('模糊强度', 'blur', 4, 60, 1, v => v + 'px'),
+    mk('背景亮度', 'bright', 0, 0.26, 0.01, v => (v*100).toFixed(0) + '%'),
+    mk('边缘高光', 'spec', 0, 0.6, 0.01, v => (v*100).toFixed(0) + '%'),
+    mk('圆角', 'radius', 8, 34, 1, v => v + 'px'),
+    mk('饱和度', 'sat', 100, 250, 5, v => v + '%'),
+    h('div', { class:'small dim', style:'margin:2px 0 6px' }, '色调'),
+    tintRow,
+    h('label', { class:'row between', style:'margin:4px 0 8px' },
+      h('span', { class:'small' }, '跟随 HyperLight Soft Glass'),
+      h('span', { class:'switch' }, hlSwitch, h('i'))),
+    h('div', { class:'grid g2' },
+      h('button', { class:'btn pri', onclick: () => { saveGlass(g); toast('外观已保存'); } }, '保存'),
+      h('button', { class:'btn', onclick: () => {
+        localStorage.removeItem(GLASS_KEY);
+        applyGlass(GLASS_DEF);
+        toast('已恢复默认');
+        renderView('more');
+      } }, '重置'))));
+
+  root.appendChild(h('div', { class:'hint', style:'padding:0 6px 10px' },
+    'Soft Glass 语义参考 HyperLight SFG：模糊 ≈ glass_blur_percent，背景亮度 ≈ 槽 34，圆角 ≈ SDF maxSize，色调 ≈ tint RGB。' +
+    '设备已装 HyperLight 时打开「跟随」可自动同步其快照。'));
+
+  return root;
+}
+
+/* ================= 连接诊断 ================= */
+function connCard(){
+  const rows = h('div', null, h('div', { class:'small dim' }, '通道：' + (S.channel || '未建立')));
+  const log = h('pre', { class:'log', style:'margin-top:8px;display:none' });
+  const btn = h('button', { class:'btn', style:'margin-top:8px', onclick: async e => {
+    e.target.disabled = true; e.target.textContent = '诊断中…';
+    const out = [];
+    out.push('channel = ' + (S.channel || '(none)'));
+    out.push('httpMode = ' + httpMode + '   httpBase = ' + HTTP_BASE);
+    out.push('host = ' + (Host ? Host.name : 'none') + '   mode = ' + (EXEC_MODES.find(m => m.id === execMode) || {}).name + '   form = ' + EXEC_FORMS[execForm].name + '   ready = ' + execReady);
+    out.push('exec.length = ' + (Host && Host.api.exec ? Host.api.exec.length : '-'));
+    if (execProbeLog) out.push('--- exec probe ---\n' + execProbeLog);
+    const gl = Object.keys(window).filter(k => /^(ksu|apatch|magisk|webui|mmrl|hl)/i.test(k));
+    out.push('globals = ' + (gl.join(',') || '(none)'));
+    try {
+      const r = await fetch(HTTP_BASE + '/token', { cache:'no-store' });
+      out.push('[http] /token -> ' + r.status);
+      const tk = (await r.text()).trim();
+      const p = await fetch(HTTP_BASE + '/cgi-bin/api?cmd=ping&t=' + encodeURIComponent(tk), { cache:'no-store' });
+      out.push('[http] ping -> ' + p.status + ' ' + (await p.text()).slice(0, 80));
+    } catch(err){ out.push('[http] ' + (err && err.message)); }
+    if (Host){
+      for (const c of ['id', CTL + ' status']) {
+        try { const v = await exec(c); out.push('[exec] ' + c + ' -> ' + String(v).slice(0, 80)); }
+        catch(err){ out.push('[exec] ' + c + ' -> ERR ' + (err && err.message)); }
+      }
+    }
+    log.textContent = out.join('\n');
+    log.style.display = 'block';
+    e.target.disabled = false; e.target.textContent = '运行诊断';
+  } }, '运行诊断');
+  return card('连接诊断', S.channel === 'http' ? 'HTTP' : (Host ? 'exec' : '无'), rows, btn, log);
+}
+
+/* ================= 视图：调度 ================= */
+function viewSched(){
+  const root = $('#v-sched'); root.innerHTML = '';
+  root.appendChild(h('div', { class:'empty' }, '正在读取调度状态…'));
+
+  (async () => {
+    let st = null, pr = null;
+    try { st = await ctlJson('sched status'); } catch(e){}
+    try { pr = await ctlJson('sched presets'); } catch(e){}
+    root.innerHTML = '';
+    if (!st || !st.clusters){
+      root.appendChild(h('div', { class:'warnbox' }, '读取调度状态失败（' + (S.lastExecErr || S.lastErr || '无通道') + '）'));
+      return;
+    }
+
+    const MODES = [
+      { id:'daily', name:'日常省电', desc:'小核全开，中核/大核压到够用，社交应用流畅不卡',
+        pct:(pr||{}).modes && pr.modes.find(x=>x.mode==='daily') },
+      { id:'game',  name:'游戏性能', desc:'中核 87%、大核 81%，帧率优先',
+        pct:(pr||{}).modes && pr.modes.find(x=>x.mode==='game') },
+      { id:'turbo', name:'火力全开', desc:'全核硬件上限，短时爆发用，注意发热',
+        pct:(pr||{}).modes && pr.modes.find(x=>x.mode==='turbo') },
+    ];
+    const cur = st.mode || 'default';
+
+    if (st.conflict){
+      root.appendChild(h('div', { class:'warnbox', style:'margin-bottom:10px' },
+        '检测到其它模块在改写 CPU 频率上限（如 hypercool 的 cpu_watch）。切换档位可能被立即覆盖，' +
+        '要让本模块接管请先停用冲突模块。'));
+    }
+
+    // 当前档位 + 前台
+    root.appendChild(card('当前档位', (st.mode_cn || cur),
+      st.foreground ? kv('前台应用', st.foreground) : null,
+      kv('自动切换', st.auto === 'on' ? '已开启' : '已关闭'),
+      h('div', { class:'grid g2', style:'margin-top:10px' },
+        h('button', { class:'btn' + (st.auto === 'on' ? ' pri' : ''), onclick: async (e) => {
+          e.target.disabled = true;
+          try {
+            const r = await ctlJson('sched auto ' + (st.auto === 'on' ? 'off' : 'on'));
+            toast(r && r.ok ? ('自动切换：' + (r.auto === 'on' ? '开' : '关')) : '操作失败');
+          } catch(err){ toast('失败'); }
+          renderView('sched');
+        } }, st.auto === 'on' ? '关闭自动切换' : '开启自动切换'),
+        h('button', { class:'btn', onclick: async () => {
+          try { const r = await ctlJson('sched reset'); toast(r && r.ok ? ('已恢复 ' + r.restored + ' 簇') : '失败'); }
+          catch(e){ toast('失败'); }
+          renderView('sched');
+        } }, '恢复默认'))));
+
+    // 三档
+    MODES.forEach(m => {
+      const on = (cur === m.id);
+      const pct = m.pct ? m.pct.pct.join('/') + '%' : '';
+      root.appendChild(card(m.name, on ? '使用中' : '未启用',
+        h('div', { class:'small dim' }, m.desc + (pct ? '（' + pct + '）' : '')),
+        h('button', { class:'btn' + (on ? ' pri' : ''), style:'margin-top:10px;width:100%', onclick: async (e) => {
+          e.target.disabled = true; e.target.textContent = '应用中…';
+          try {
+            const r = await ctlJson('sched mode ' + m.id);
+            if (r && r.ok){
+              let msg = '已切到 ' + r.mode_cn;
+              if (r.blocked > 0) msg += '（' + r.blocked + ' 簇被其它模块压制）';
+              toast(msg);
+            } else toast('切换失败');
+          } catch(err){ toast('失败：' + err.message); }
+          renderView('sched');
+        } }, on ? '重新应用' : '切换到' + m.name)));
+    });
+
+    // 每簇
+    st.clusters.forEach(c => {
+      const avail = (c.avail || '').split(' ').filter(x => x);
+      const hw = c.hw_khz || 1, lim = c.limit_khz || hw, curf = c.cur_khz || 0;
+      const pct = Math.max(0, Math.min(100, Math.round(curf / Math.max(1, lim) * 100)));
+      const sel = h('select', null, ...avail.map(f => {
+        const o = h('option', { value: f }, (f / 1000).toFixed(0) + ' MHz');
+        if (Number(f) === lim) o.selected = true;
+        return o;
+      }));
+      root.appendChild(card(c.policy + ' · CPU ' + (c.cpus || '').replace(/,/g, ','),
+        (curf / 1000).toFixed(0) + ' / ' + (lim / 1000).toFixed(0) + ' MHz',
+        kv('当前频率', (curf / 1000).toFixed(0) + ' MHz'),
+        kv('当前上限', (lim / 1000).toFixed(0) + ' MHz'),
+        kv('硬件上限', (hw / 1000).toFixed(0) + ' MHz'),
+        kv('调速器', c.gov || '--'),
+        bar(pct, pct > 80 ? 'warn' : 'ok'),
+        h('div', { class:'row', style:'gap:8px;margin-top:8px' },
+          h('div', { style:'flex:1' }, sel),
+          h('button', { class:'btn', style:'flex:0 0 auto', onclick: async (e) => {
+            e.target.disabled = true;
+            try {
+              const r = await ctlJson('sched set ' + c.policy + ' ' + sel.value);
+              toast(r && r.ok ? ('已设 ' + c.policy + ' = ' + (r.set_khz / 1000).toFixed(0) + 'MHz') : '写入失败');
+            } catch(err){ toast('失败'); }
+            renderView('sched');
+          } }, '应用'))));
+    });
+
+    // GPU
+    try {
+      const g = await ctlJson('sched gpu');
+      if (g && g.model){
+        const gAvail = (g.avail || '').split(' ').filter(x => x)
+          .map(x => String(Math.round(Number(x) / 1000000)));
+        const gSelMax = h('select', null, ...gAvail.map(m => {
+          const o = h('option', { value: m }, m + ' MHz');
+          if (Number(m) === g.max_mhz) o.selected = true;
+          return o;
+        }));
+        const gSelMin = h('select', null, ...gAvail.slice().reverse().map(m => {
+          const o = h('option', { value: m }, m + ' MHz');
+          if (Number(m) === g.min_mhz) o.selected = true;
+          return o;
+        }));
+        root.appendChild(card('GPU · ' + g.model, g.cur_mhz + ' MHz',
+          kv('当前频率', g.cur_mhz + ' MHz'),
+          kv('下限 / 上限', g.min_mhz + ' / ' + g.max_mhz + ' MHz'),
+          kv('调速器', g.governor || '--'),
+          kv('负载', (g.busy_pm || 0) + '%'),
+          h('div', { class:'grid g4', style:'margin-top:10px' },
+            ...['powersave','balance','performance','fast'].map(m2 => h('button', { class:'btn', onclick: async (e) => {
+              e.target.disabled = true;
+              try { const r = await ctlJson('sched gpu mode ' + m2); toast(r && r.ok ? ('GPU ' + m2 + '：' + r.min_mhz + '-' + r.max_mhz + 'MHz') : '失败'); }
+              catch(err){ toast('失败'); }
+              renderView('sched');
+            } }, m2 === 'powersave' ? '省电' : m2 === 'balance' ? '均衡' : m2 === 'performance' ? '性能' : '极速'))),
+          h('div', { class:'row', style:'gap:8px;margin-top:10px' },
+            h('div', { style:'flex:1' }, gSelMin),
+            h('button', { class:'btn', style:'flex:0 0 auto', onclick: async (e) => {
+              e.target.disabled = true;
+              try { const r = await ctlJson('sched gpu set min ' + gSelMin.value); toast(r && r.ok ? ('GPU 下限 ' + r.actual_mhz + 'MHz') : '失败'); }
+              catch(err){ toast('失败'); }
+              renderView('sched');
+            } }, '设下限')),
+          h('div', { class:'row', style:'gap:8px;margin-top:8px' },
+            h('div', { style:'flex:1' }, gSelMax),
+            h('button', { class:'btn', style:'flex:0 0 auto', onclick: async (e) => {
+              e.target.disabled = true;
+              try { const r = await ctlJson('sched gpu set max ' + gSelMax.value); toast(r && r.ok ? ('GPU 上限 ' + r.actual_mhz + 'MHz') : '失败'); }
+              catch(err){ toast('失败'); }
+              renderView('sched');
+            } }, '设上限'))));
+      }
+    } catch(e){}
+
+    // 压力测试（自选时长）
+    root.appendChild(card('压力测试', '峰值 / 温度墙 / 降频曲线',
+      h('div', { class:'small dim' }, '关闭温控限频后满载运行，结束后给出峰值频率、温度平台与降频分析。测试期间建议插电、息屏。'),
+      h('div', { class:'grid g4', style:'margin-top:10px' },
+        ...[3, 5, 8, 10, 15].map(min => h('button', { class:'btn', onclick: async (e) => {
+          e.target.disabled = true;
+          try {
+            const r = await ctlJson('stress detach ' + min + 'm 8');
+            toast(r && r.ok ? ('已启动 ' + min + ' 分钟压测') : '启动失败');
+          } catch(err){ toast('失败'); }
+          e.target.disabled = false;
+        } }, min + ' 分'))),
+      h('div', { class:'grid g2', style:'margin-top:8px' },
+        h('button', { class:'btn', onclick: async () => {
+          try { const r = await ctlJson('stress status'); toast(r && r.ok ? ('已跑完：峰值 ' + ((r.peak && r.peak.freq_khz) / 1000).toFixed(0) + 'MHz') : '还没有结果'); }
+          catch(e){ toast('读取失败'); }
+        } }, '查看结果'),
+        h('button', { class:'btn', onclick: async () => {
+          try { await ctlJson('stress stop'); toast('已停止'); } catch(e){ toast('失败'); }
+        } }, '停止'))));
+
+    // 应用档位映射
+    const maps = st.map || [];
+    const mapCard = card('应用档位映射', maps.length + ' 条',
+      h('div', { class:'small dim' }, '为指定 App 固定档位；开启自动切换后切到该 App 会自动应用。'),
+      maps.length ? h('div', null, ...maps.map(x => h('div', { class:'row', style:'padding:6px 0;border-bottom:1px solid var(--line)' },
+        h('div', { style:'flex:1' }, x.pkg),
+        h('span', { class:'tag' }, x.mode),
+        h('button', { class:'btn', style:'flex:0 0 auto;padding:4px 10px', onclick: async () => {
+          try { await ctlJson('sched map-del ' + x.pkg); toast('已删除'); } catch(e){}
+          renderView('sched');
+        } }, '删除')))) : h('div', { class:'small dim' }, '（暂无）'),
+      h('div', { style:'margin-top:10px' },
+        h('button', { class:'btn', onclick: async () => {
+          const pkg = prompt('输入包名（如 com.tencent.mm）');
+          if (!pkg) return;
+          const m = prompt('档位：daily / game / turbo', 'daily');
+          if (!m) return;
+          try { const r = await ctlJson('sched map ' + pkg.trim() + ' ' + m.trim()); toast(r && r.ok ? '已添加' : '失败'); }
+          catch(e){ toast('失败'); }
+          renderView('sched');
+        } }, '添加映射')));
+    root.appendChild(mapCard);
+  })();
+}
+
+
+function viewApps(){
+  const root = $('#v-apps'); root.innerHTML = '';
+  root.appendChild(h('div', { class:'empty' }, '正在扫描应用…'));
+
+  const ui = { filter:'user', q:'', showSys:false };
+
+  const load = async () => {
+    let data = null, cloud = null;
+    try { data = await ctlJson('apps list'); } catch(e){}
+    try { cloud = await ctlJson('apps cloud'); } catch(e){}
+    root.innerHTML = '';
+    if (!data || !data.apps){
+      root.appendChild(h('div', { class:'warnbox' }, '读取应用列表失败（' + (S.lastExecErr || S.lastErr || '无通道') + '）'));
+      return;
+    }
+    const apps = data.apps;
+    const st = { user:0, system:0, frozen:0 };
+    apps.forEach(a => { if (a.kind === 'user') st.user++; else st.system++; if (a.frozen) st.frozen++; });
+
+    // 概览
+    root.appendChild(card('应用扫描', apps.length + ' 个',
+      h('div', { class:'grid g3', style:'margin-top:6px' },
+        h('div', null, h('div', { class:'small dim' }, '用户应用'), h('div', { class:'big' }, String(st.user))),
+        h('div', null, h('div', { class:'small dim' }, '系统应用'), h('div', { class:'big' }, String(st.system))),
+        h('div', null, h('div', { class:'small dim' }, '已冻结'), h('div', { class:'big' }, String(st.frozen)))),
+      h('div', { class:'small dim', style:'margin-top:8px' }, '前台：' + (data.foreground || '--')),
+      h('div', { class:'grid g2', style:'margin-top:10px' },
+        h('button', { class:'btn', onclick: async (e) => {
+          e.target.disabled = true; e.target.textContent = '扫描中…';
+          try { const r = await ctlJson('apps scan'); toast('扫描完成：' + (r.total || 0) + ' 个'); }
+          catch(err){ toast('扫描失败'); }
+          load();
+        } }, '重新扫描'),
+        h('button', { class:'btn', onclick: async () => {
+          try { const r = await ctlJson('apps restore-all'); toast('已解冻 ' + (r.restored || 0) + ' 个'); }
+          catch(e){ toast('失败'); }
+          load();
+        } }, '全部解冻'))));
+
+    // 云控
+    if (cloud && cloud.items && cloud.items.length){
+      const l1 = cloud.items.filter(x => x.level === 'L1');
+      const l2 = cloud.items.filter(x => x.level === 'L2');
+      root.appendChild(card('云控 / 遥测', cloud.items.length + ' 个可冻结',
+        h('div', { class:'small dim' }, 'L1 为广告/统计/遥测，冻结无副作用；L2 含推送，冻结后可能收不到通知。'),
+        l1.length ? h('div', { style:'margin-top:10px' },
+          h('div', { class:'small' }, 'L1 安全（' + l1.length + '）'),
+          ...l1.map(x => h('div', { class:'row', style:'padding:6px 0;border-bottom:1px solid var(--line)' },
+            h('div', { style:'flex:1' },
+              h('div', null, x.desc),
+              h('div', { class:'small dim' }, x.pkg)),
+            h('button', { class:'btn', style:'flex:0 0 auto;padding:4px 10px' + (x.frozen ? ' pri' : ''), onclick: async () => {
+              try {
+                const r = x.frozen ? await ctlJson('apps unfreeze ' + x.pkg) : await ctlJson('apps freeze ' + x.pkg);
+                toast(r && (r.frozen > 0 || r.unfrozen > 0) ? (x.frozen ? '已解冻' : '已冻结') : '未变更');
+              } catch(e){ toast('失败'); }
+              load();
+            } }, x.frozen ? '解冻' : '冻结')))) : null,
+        l1.filter(x => !x.frozen).length ? h('button', { class:'btn pri', style:'margin-top:10px;width:100%', onclick: async () => {
+          try { const r = await ctlJson('apps cloud-apply L1'); toast('已冻结 ' + (r.frozen || 0) + ' 个 L1 云控'); }
+          catch(e){ toast('失败'); }
+          load();
+        } }, '一键冻结全部 L1') : null));
+    }
+
+    // 筛选
+    const filt = (name, label) => h('button', { class:'btn' + (ui.filter === name ? ' pri' : ''), onclick: () => { ui.filter = name; render(); } }, label);
+    const filterBar = h('div', { class:'grid g4', style:'margin:12px 0 8px' },
+      filt('user', '用户'), filt('system', '系统'), filt('frozen', '已冻结'), filt('all', '全部'));
+
+    const qInput = h('input', { type:'text', placeholder:'搜索名称或包名', value: ui.q,
+      style:'width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--txt);margin-bottom:8px',
+      oninput: (e) => { ui.q = e.target.value.trim().toLowerCase(); render(); } });
+
+    const listBox = h('div', null);
+    root.appendChild(filterBar);
+    root.appendChild(qInput);
+    root.appendChild(listBox);
+
+    function render(){
+      // 重绘筛选按钮状态
+      [...filterBar.children].forEach((b, i) => b.className = 'btn' + ((['user','system','frozen','all'][i] === ui.filter) ? ' pri' : ''));
+      listBox.innerHTML = '';
+      let arr = apps.filter(a => {
+        if (ui.filter === 'user') return a.kind === 'user';
+        if (ui.filter === 'system') return a.kind === 'system';
+        if (ui.filter === 'frozen') return a.frozen;
+        return true;
+      });
+      if (ui.q){
+        arr = arr.filter(a => (a.name || '').toLowerCase().includes(ui.q) || (a.pkg || '').toLowerCase().includes(ui.q));
+      }
+      const CATCN = { social:'社交', video:'视频', music:'音乐', shop:'购物', food:'外卖', travel:'出行',
+                      game:'游戏', pay:'支付', office:'办公', dev:'工具', system:'系统', app:'应用' };
+      const shown = arr.slice(0, 120);
+      const wrap = h('div', { class:'card' },
+        h('div', { class:'row' }, h('div', { style:'flex:1' }, '共 ' + arr.length + ' 个' + (arr.length > shown.length ? '（显示前 120）' : '')), null));
+      shown.forEach(a => {
+        const btn = h('button', { class:'btn', style:'flex:0 0 auto;padding:4px 10px' + (a.frozen ? ' pri' : ''),
+          onclick: async (e) => {
+            if (a.guarded){ toast('受保护应用，不可冻结'); return; }
+            e.target.disabled = true;
+            try {
+              const r = a.frozen ? await ctlJson('apps unfreeze ' + a.pkg) : await ctlJson('apps freeze ' + a.pkg);
+              const okN = r && (r.frozen || r.unfrozen || 0) > 0;
+              toast(okN ? (a.frozen ? '已解冻 ' : '已冻结 ') + a.name : (r && r.detail ? '未变更（受保护或已冻结）' : '失败'));
+            } catch(err){ toast('失败'); }
+            load();
+          } }, a.frozen ? '解冻' : '冻结');
+        wrap.appendChild(h('div', { class:'row', style:'padding:8px 0;border-bottom:1px solid var(--line)' },
+          h('div', { style:'flex:1;min-width:0' },
+            h('div', { style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, a.name || a.pkg),
+            h('div', { class:'small dim', style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, a.pkg)),
+          h('span', { class:'tag', style:'flex:0 0 auto' }, CATCN[a.cat] || a.cat),
+          a.frozen ? h('span', { class:'tag', style:'flex:0 0 auto;color:var(--warn)' }, '冻结') : null,
+          btn));
+      });
+      listBox.appendChild(wrap);
+    }
+    render();
+  };
+  load();
+}
+
+/* ================= 视图：更多 ================= */
+function viewMore(){
+  const _g = _genTick();
+  setTimeout(async () => {
+    if (!_genAlive(_g)) return;
+    const box = $('#v-more');
+    if (!box || box.querySelector('[data-impression]')) return;
+    try {
+      const st = await ctlJson('profile status');
+      if (!_genAlive(_g)) return;
+      const pf = await ctlJson('profile show');
+      if (!st || !pf) return;
+      const u = (pf.usage && pf.usage.length) ? pf.usage[pf.usage.length - 1] : null;
+      const gg = (pf.usage || []).reduce((a, x) => {
+        a.pwr += x.pwr_avg_uw || 0; a.temp += x.temp_avg_c || 0; a.scr += x.screen_pct || 0; a.n++;
+        return a;
+      }, { pwr:0, temp:0, scr:0, n:0 });
+      const avg = gg.n ? { pwr: gg.pwr / gg.n, temp: gg.temp / gg.n, scr: gg.scr / gg.n } : null;
+      const card = h('div', { class:'card', 'data-impression':'1', style:'margin-bottom:10px' },
+        h('div', { class:'card-head' }, h('h3', null, 'AI · 设备印象与学习'),
+          h('span', { class:'pill ' + (st.days >= 7 ? 'on' : '') },
+            st.days + '/' + st.target + ' 天')),
+        st.hw ? h('div', null,
+          kv('机型', (pf.hw.brand || '') + ' ' + (pf.hw.model || '')),
+          kv('SoC / 核心', pf.hw.soc + ' · ' + (pf.hw.cpu || '--')),
+          kv('内存', ((pf.hw.mem_kb || 0) / 1048576).toFixed(1) + ' GB'),
+          kv('GPU', (pf.hw.gpu || '--') + ' · ' + (pf.hw.gpu_levels || 0) + ' 档')) : null,
+        pf.batt ? kv('电池', (pf.batt.full_uah / 1000).toFixed(0) + ' / ' + (pf.batt.design_uah / 1000).toFixed(0)
+          + ' mAh · SOH ' + (pf.batt.soh_pm / 10).toFixed(1) + '% · ' + pf.batt.cycle + ' 循环') : null,
+        avg ? h('div', { style:'margin-top:8px' },
+          kv('日均功率', (avg.pwr / 1000).toFixed(0) + ' mW'),
+          kv('日均温度', avg.temp.toFixed(1) + ' °C'),
+          kv('亮屏占比', avg.scr.toFixed(1) + ' %')) : null,
+        h('div', { class:'bar', style:'margin-top:10px' },
+          h('i', { style:'width:' + Math.min(100, st.progress_pm) + '%' })),
+        h('div', { class:'hint' },
+          st.days === 0 ? '每天会自动采集一次使用画像；满 7 天后给出稳定的频率方案。'
+            : ('已学习 ' + st.days + ' 天（最后 ' + (st.last_day || '--') + '）。' +
+               (st.ai_ready ? 'AI 已就绪，可点击下方生成方案。' : '配置 API Key 后可让 AI 给出方案。'))),
+                // ---- 印象可视化 ----
+        h('div', { 'data-imvis':'1', style:'margin-top:10px' },
+          (function(){
+            try {
+              const hp = S.health || {};
+              const soh = (hp.soh_pm != null) ? hp.soh_pm / 10 : null;
+              const rounds = hp.rounds || 0;
+              const target = hp.target_rounds || 20;
+              const gcol = (hp.color === 'ok') ? '#3ddc84' : (hp.color === 'warn' ? '#ff9f43' : '#ff5d5d');
+              const rows = [];
+              // SOH 对比条
+              if (soh != null){
+                rows.push(h('div', null,
+                  h('div', { class:'row between' },
+                    h('div', { class:'small dim' }, '健康度 SOH'),
+                    h('div', { style:'font-weight:600' }, soh.toFixed(1) + '%  ' + (hp.label || ''))),
+                  h('div', { class:'bar-track' },
+                    h('div', { class:'bar-fill', style:'width:' + Math.min(100, soh) + '%;background:' + gcol })),
+                  h('div', { class:'row between small dim' },
+                    h('span', null, '0%'),
+                    h('span', null, '80% 寿命线'),
+                    h('span', null, '100%')),
+                  h('div', { class:'small dim', style:'margin-top:4px' },
+                    '容量 ' + (hp.cap_mah || '--') + ' / 设计 ' + (hp.design_mah || '--') + ' mAh · '
+                    + (hp.cycle || 0) + ' 循环 · 来源：' + (hp.mode === 'measured' ? '20 轮实测' : '容量推算'))));
+              }
+              // 标定进度
+              rows.push(h('div', { style:'margin-top:12px' },
+                h('div', { class:'row between' },
+                  h('div', { class:'small dim' }, '容量标定进度'),
+                  h('div', { style:'font-weight:600' }, rounds + ' / ' + target + ' 轮')),
+                h('div', { class:'bar-track' },
+                  h('div', { class:'bar-fill', style:'width:' + Math.min(100, rounds / target * 100) + '%;background:#4ea1ff' })),
+                h('div', { class:'small dim', style:'margin-top:4px' },
+                  rounds >= target ? '标定完成，健康度已切换到实测值' : '还需 ' + (target - rounds) + ' 轮满充满放')));
+              // 近 7 天趋势（功率 / 温度 / 亮屏）
+              const us = (pf && pf.usage) || [];
+              if (us.length){
+                const last7 = us.slice(-7);
+                const mk = (label, key, max, unit, color) => {
+                  const v = last7.reduce((a, x) => a + (x[key] || 0), 0) / last7.length;
+                  const pct = Math.max(2, Math.min(100, v / max * 100));
+                  return h('div', { class:'bar-row' },
+                    h('div', { class:'bl' }, label),
+                    h('div', { class:'bt' }, h('div', { class:'bf', style:'width:' + pct + '%;background:' + color })),
+                    h('div', { class:'bv' }, (unit === '%' ? v.toFixed(0) : (v / 1000).toFixed(0)) + unit));
+                };
+                rows.push(h('div', { style:'margin-top:12px' },
+                  h('div', { class:'small dim' }, '近 ' + last7.length + ' 天平均'),
+                  mk('功率', 'pwr_avg_uw', 3000000, 'mW', '#4ea1ff'),
+                  mk('温度', 'temp_avg_c', 60, '℃', '#ff9f43'),
+                  mk('亮屏', 'screen_pct', 100, '%', '#3ddc84')));
+              } else {
+                rows.push(h('div', { class:'small dim', style:'margin-top:10px' }, '累积 1 天后开始生成使用画像趋势'));
+              }
+              return h('div', null, ...rows);
+            } catch(e){
+              return h('div', { class:'small dim' }, '可视化数据不足');
+            }
+          })()),
+
+h('div', { class:'grid g2', style:'margin-top:10px' },
+          h('button', { class:'btn', onclick: async (e) => {
+            e.target.disabled = true; e.target.textContent = '计算中…';
+            try {
+              const r = await ctlJson('profile propose');
+              toast(r && r.reason ? r.reason : '已生成');
+              const ap = await ctlJson('profile apply');
+              toast(ap && ap.ok ? ('已应用：CPU ' + ap.cpu_clusters + ' 簇 · GPU ' + ap.gpu_min_mhz + '-' + ap.gpu_max_mhz) : '应用失败');
+            } catch(err){ toast('失败'); }
+            renderView('more');
+          } }, '生成本地方案并应用'),
+          h('button', { class:'btn' + (st.ai_ready ? ' pri' : ''), onclick: async (e) => {
+            if (!st.ai_ready){ toast('先在终端配置 API Key：ctl.sh ai key <key>'); return; }
+            e.target.disabled = true; e.target.textContent = 'AI 分析中…';
+            try {
+              const r = await ctlJson('profile ai');
+              toast(r && r.ok ? ('AI：' + (r.reason || '完成')) : ('AI 失败：' + (r && r.err || '')));
+            } catch(err){ toast('失败'); }
+            renderView('more');
+          } }, 'AI 生成方案')));
+      // ---- AI 设置卡 ----
+      if (!box.querySelector('[data-aiset]')){
+        try {
+          const vd = await ctlJson('ai vendor list');
+          const fm = await ctlJson('ai fetch-models');
+          const ms = await ctlJson('ai models');
+          const cur = (vd && vd.current) || 'deepseek';
+          const curModel = (S.aiModel || '');
+          const vSel = h('select', { style:'width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line)' },
+            ...((vd && vd.vendors) || []).map(v => {
+              const o = h('option', { value: v.id }, v.name);
+              if (v.id === cur) o.selected = true;
+              return o;
+            }));
+          const mSel = h('select', { style:'width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--txt);border:1px solid var(--line);margin-top:6px' },
+            ...(((ms && ms.models) || []).map(m => {
+              const o = h('option', { value: m }, m);
+              if (m === curModel) o.selected = true;
+              return o;
+            })));
+          const fetchOn = !!(fm && fm.fetch_models);
+          const aiCard = h('div', { class:'card', 'data-aiset':'1', style:'margin-bottom:10px' },
+            h('div', { class:'card-head' }, h('h3', null, 'AI 设置'),
+              h('span', { class:'pill ' + (fetchOn ? 'on' : '') }, fetchOn ? '拉取模型' : '预设模型')),
+            h('div', { class:'small dim' }, '厂商'),
+            vSel,
+            h('div', { class:'small dim', style:'margin-top:8px' }, '模型'),
+            mSel,
+            h('div', { class:'grid g3', style:'margin-top:10px' },
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try {
+                  const r = await ctlJson('ai vendor set ' + vSel.value);
+                  toast(r && r.ok ? ('已切换厂商：' + vSel.value) : '失败');
+                  S.aiModel = (r && r.model) || '';
+                } catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '应用厂商'),
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try {
+                  const r = await ctlJson('ai models --refresh');
+                  toast(r && r.ok ? ('拉取到 ' + (r.models || []).length + ' 个模型') : ('拉取失败：' + (r && r.err || '')));
+                } catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '刷新模型'),
+              h('button', { class:'btn' + (fetchOn ? ' pri' : ''), onclick: async () => {
+                try { await ctlJson('ai fetch-models ' + (fetchOn ? 'off' : 'on')); toast(fetchOn ? '已关闭模型拉取' : '已开启模型拉取'); }
+                catch(e){ toast('失败'); }
+                renderView('more');
+              } }, fetchOn ? '关闭拉取' : '开启拉取')),
+            h('div', { class:'grid g2', style:'margin-top:8px' },
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try { const r = await ctlJson('ai vendor set ' + vSel.value); await ctlJson('ai key ' + (prompt('输入 API Key') || '')); toast('已保存'); }
+                catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '设置 Key'),
+              h('button', { class:'btn', onclick: async (e) => {
+                e.target.disabled = true;
+                try {
+                  const r = await ctlJson('ai key set ' + mSel.value);
+                  // 只是把选中的模型写入
+                  await ctlJson('config set AI_MODEL ' + mSel.value);
+                  toast('模型已设为 ' + mSel.value);
+                } catch(err){ toast('失败'); }
+                renderView('more');
+              } }, '应用模型')),
+            h('div', { class:'hint', style:'margin-top:8px' },
+              '关闭「模型拉取」时只用厂商预设模型，不请求 /v1/models，适合流量受限或本地 Ollama。'));
+          const imCard0 = box.querySelector('[data-impression]');
+          if (imCard0) box.insertBefore(aiCard, imCard0); else box.insertBefore(aiCard, box.firstChild);
+        } catch(e){ console.error('aiset', e); }
+      }
+
+      box.insertBefore(card, box.firstChild);
+      // ---- 关于 ----
+      if (!box.querySelector('[data-about]')){
+        const ab = h('div', { class:'card', 'data-about':'1', style:'margin-bottom:10px' },
+          h('div', { class:'card-head' }, h('h3', null, '关于')),
+          h('div', { class:'grid g2' },
+            h('div', null, h('div', { class:'small dim' }, '作者'), h('div', null, 'LINMEYAO')),
+            h('div', null, h('div', { class:'small dim' }, '版本'), h('div', { id:'ab-ver' }, 'v2.0.0'))),
+          h('div', { class:'grid g2', style:'margin-top:6px' },
+            h('div', null, h('div', { class:'small dim' }, '开源协议'), h('div', null, 'MIT License')),
+            h('div', null, h('div', { class:'small dim' }, '支持平台'), h('div', null, 'KSU / APatch / Magisk'))),
+          h('div', { class:'small dim', style:'margin-top:10px' }, 'GitHub'),
+          h('a', { href:'https://github.com/qiuyueai/moyao-scheduler', target:'_blank', rel:'noopener',
+                   style:'color:#4ea1ff;word-break:break-all;text-decoration:none;display:block;margin-top:2px' },
+            'https://github.com/qiuyueai/moyao-scheduler'),
+          h('div', { class:'small dim', style:'margin-top:8px' },
+            '模块目录 /data/adb/modules/moyao_scheduler · 数据目录 /data/adb/moyao_scheduler'));
+        box.insertBefore(ab, box.firstChild);
+      }
+
+
+    } catch(e){}
+  }, 300);
+  const root = $('#v-more'); root.innerHTML = '';
+  root.appendChild(glassCard());
+  root.appendChild(connCard());
+  const st = S.status || {};
+  const ev = S.ev || {};
+
+  // AI
+  const aiBox = h('div', null);
+  const ep = h('input', { id:'aiEp', value: (S.cfg.ai_endpoint || 'https://api.openai.com/v1/chat/completions'), placeholder:'API endpoint' });
+  const md = h('input', { id:'aiMd', value: (S.cfg.ai_model || 'gpt-4o-mini'), placeholder:'model' });
+  const ky = h('input', { id:'aiKey', type:'password', placeholder:'API Key（保存在模块私有目录，0600）' });
+  aiBox.appendChild(h('label', { class:'field' }, h('span', null, 'Endpoint'), ep));
+  aiBox.appendChild(h('label', { class:'field' }, h('span', null, 'Model'), md));
+  aiBox.appendChild(h('label', { class:'field' }, h('span', null, 'API Key'), ky));
+  aiBox.appendChild(h('div', { class:'grid g3' },
+    h('button', { class:'btn', onclick: async e => {
+      e.target.disabled = true;
+      try {
+        const epv = ep.value.trim(), mdv = md.value.trim();
+        await ctl('config set AI_ENDPOINT ' + epv);
+        await ctl('config set AI_MODEL ' + mdv);
+        if (ky.value.trim()){
+          const b64 = btoa(unescape(encodeURIComponent(ky.value.trim())));
+          await ctl('ai key setb64 ' + b64);
+          ky.value = '';
+        }
+        S.cfg.ai_endpoint = epv; S.cfg.ai_model = mdv;
+        toast('已保存');
+      } catch(err){ toast('失败：' + err.message); }
+      e.target.disabled = false;
+    } }, '保存'),
+    h('button', { class:'btn', onclick: async e => {
+      e.target.disabled = true; e.target.textContent = '测试中…';
+      try { const r = await ctlJson('ai test'); toast(r && r.ok ? '连通正常' : ('失败：' + (r && r.err || '未知'))); }
+      catch(err){ toast('失败：' + err.message); }
+      e.target.disabled = false; e.target.textContent = '测试';
+    } }, '测试'),
+    h('button', { class:'btn pri', onclick: async e => {
+      e.target.disabled = true; e.target.textContent = '分析中…';
+      try {
+        const r = await ctlJson('ai analyze');
+        S.ai = r; toast(r && r.ok ? '分析完成' : ('失败：' + (r && r.err || '')));
+        renderView('more');
+      } catch(err){ toast('失败：' + err.message + '（可在设置里改用 WebUI 直连）'); }
+      e.target.disabled = false; e.target.textContent = 'AI 分析';
+    } }, 'AI 分析')));
+  if (S.ai && S.ai.ok){
+    const box = h('div', { style:'margin-top:10px' });
+    box.appendChild(h('div', { class:'okbox' }, S.ai.summary || '（无结论）'));
+    if (S.ai.findings && S.ai.findings.length)
+      box.appendChild(h('div', { class:'list', style:'margin-top:8px' },
+        ...S.ai.findings.map(f => h('div', { class:'item' }, h('div', { class:'s' }, f)))));
+    if (S.ai.actions && S.ai.actions.length)
+      box.appendChild(h('div', { class:'list', style:'margin-top:8px' },
+        ...S.ai.actions.map(a => h('div', { class:'item' },
+          h('div', { class:'t' }, a.kind + ' ' + a.args + '  ' + h('span', { class:'tag ' + (a.risk === 'low' ? 'ok' : a.risk === 'high' ? 'bad' : 'warn') }, a.risk)),
+          h('div', { class:'s' }, a.why || '')))));
+    if (S.ai.actions_file)
+      box.appendChild(h('button', { class:'btn', style:'margin-top:8px', onclick: async e => {
+        const r = await ctlJson('tune apply ' + S.ai.actions_file);
+        toast(r ? '已应用 ' + (r.applied||[]).length + ' 条' : '失败');
+      } }, '应用这些建议'));
+    aiBox.appendChild(box);
+  }
+  root.appendChild(card('AI 分析', '需自备 API', aiBox));
+
+  // 日志
+  root.appendChild(card('日志', (S.logs.length) + ' 次抓取',
+    h('div', { class:'grid g2', style:'margin-bottom:8px' },
+      h('button', { class:'btn', onclick: async e => {
+        e.target.disabled = true; e.target.textContent = '抓取中…';
+        try { const r = await ctlJson('logs now'); toast(r && r.ok ? '已抓取' : '失败'); await refreshLogs(); renderView('more'); }
+        catch(err){ toast('失败'); }
+        e.target.disabled = false; e.target.textContent = '抓取日志';
+      } }, '抓取日志'),
+      h('button', { class:'btn', onclick: async e => {
+        if (!S.logs.length){ toast('还没有抓取记录'); return; }
+        e.target.disabled = true;
+        try { const r = await ctlJson('logs analyze ' + MOD + '/data/logs/' + S.logs[0].dir);
+          openSheet('日志分析', h('pre', { class:'log' }, JSON.stringify(r, null, 2)));
+        } catch(err){ toast('失败'); }
+        e.target.disabled = false;
+      } }, '分析最近')),
+    h('div', { class:'list' }, ...S.logs.slice(0, 6).map(g => h('div', { class:'item' },
+      h('div', { class:'t' }, fmt.ts(g.ts) + '   ' + g.size_kb + 'KB'),
+      h('div', { class:'s' }, 'events ' + g.events + ' · dmesg ' + g.dmesg))))));
+
+  // 证据链
+  root.appendChild(card('证据链', ((ev.entries != null ? ev.entries : st.evidence) || 0) + ' 条',
+    h('div', { class:'row', style:'gap:8px' },
+      h('span', { class:'tag ' + (ev.ok === true || ev.ok === 'true' ? 'ok' : 'warn') },
+        ev.ok === true || ev.ok === 'true' ? '校验通过' : '未校验'),
+      h('span', { class:'small dim' }, '算法 ' + (ev.algo || 'auto') + ' · 断开 ' + (ev.broken || 0))),
+    h('div', { class:'grid g2', style:'margin-top:8px' },
+      h('button', { class:'btn', onclick: async e => {
+        e.target.disabled = true; e.target.textContent = '校验中…';
+        try {
+          const r = await ctlJson('evidence verify'); S.ev = r;
+          const last = await ctlJson('evidence last 12');
+          openSheet('证据链校验', h('pre', { class:'log' },
+            JSON.stringify(r, null, 2) + '\n\n' + (last && last.entries ? last.entries.map(x => '#' + x.seq + ' ' + fmt.ts(x.ts) + ' ' + x.type + ' ' + String(x.hash).slice(0, 16)).join('\n') : '')));
+        } catch(err){ toast('失败'); }
+        e.target.disabled = false; e.target.textContent = '校验';
+      } }, '校验'),
+      h('button', { class:'btn', onclick: async () => {
+        const r = await ctlJson('evidence export');
+        toast(r && r.ok ? '已导出到 ' + r.file : '失败');
+      } }, '导出'))));
+
+  // 设置
+  const cfg = S.cfg;
+  const num = (k, label, def) => {
+    const i = h('input', { type:'number', value: cfg[k] != null ? cfg[k] : def, id:'cf_' + k });
+    return h('label', { class:'field' }, h('span', null, label), i);
+  };
+  const sw = (k, label, def) => {
+    const i = h('input', { type:'checkbox' });
+    i.checked = String(cfg[k] != null ? cfg[k] : def) === '1';
+    i.id = 'cf_' + k;
+    return h('label', { class:'row between', style:'margin:6px 0' },
+      h('span', { class:'small' }, label), h('span', { class:'switch' }, i, h('i')));
+  };
+  const setBox = h('div', null,
+    num('INTERVAL', '常规采样间隔（秒）', 60),
+    num('FAST_INTERVAL', '快采间隔（秒）', 10),
+    num('CALIB_TARGET_SOC', '标定终止电量（%）', 5),
+    num('CALIB_MAX_ROUNDS', '标定目标轮次', 20),
+    num('CALIB_FULL_HOLD_MIN', '满充静置（分钟）', 30),
+    sw('CALIB_AUTO', '自动跟随充放电开启标定', 1),
+    sw('AI_AUTO_TUNE', 'AI 建议自动执行（白名单内）', 0),
+    num('AI_ALLOW_RISK', '允许的最高风险（1低 2中 3高）', 1),
+    h('button', { class:'btn pri', onclick: async e => {
+      e.target.disabled = true;
+      const keys = ['INTERVAL','FAST_INTERVAL','CALIB_TARGET_SOC','CALIB_MAX_ROUNDS','CALIB_FULL_HOLD_MIN'];
+      try {
+        for (const k of keys){
+          const inp = $('#cf_' + k); if (inp) await ctl('config set ' + k + ' ' + inp.value);
+        }
+        for (const k of ['CALIB_AUTO','AI_AUTO_TUNE']){
+          const inp = $('#cf_' + k); if (inp) await ctl('config set ' + k + ' ' + (inp.checked ? 1 : 0));
+        }
+        const rk = $('#cf_AI_ALLOW_RISK');
+        if (rk){ const map = { '1':'low', '2':'mid', '3':'high' }; await ctl('config set AI_ALLOW_RISK ' + (map[rk.value] || 'low')); }
+        toast('设置已保存');
+        await ctlJson('daemon start');
+      } catch(err){ toast('保存失败：' + err.message); }
+      e.target.disabled = false;
+    } }, '保存设置'));
+  root.appendChild(card('采样与标定', null, setBox));
+
+  // 运维
+  root.appendChild(card('运维', null,
+    h('div', { class:'grid g2' },
+      h('button', { class:'btn', onclick: async e => {
+        e.target.disabled = true; e.target.textContent = '生成中…';
+        try { const r = await ctlJson('diag'); toast(r && r.ok ? '已生成：' + (r.dir || '') : '失败'); }
+        catch(err){ toast('失败'); }
+        e.target.disabled = false; e.target.textContent = '诊断包';
+      } }, '诊断包'),
+      h('button', { class:'btn', onclick: async () => {
+        const r = await ctlJson('export csv'); toast(r && r.ok ? '已导出 ' + r.lines + ' 行' : '失败');
+      } }, '导出 CSV'),
+      h('button', { class:'btn', onclick: async () => {
+        await ctlJson('daemon stop'); await sleep(600);
+        const r = await ctlJson('daemon start'); toast(r && r.ok ? '已重启守护' : '重启失败');
+        await refreshStatus();
+      } }, '重启守护'),
+      h('button', { class:'btn danger', onclick: async () => {
+        if (!confirm('停止采集守护？')) return;
+        await ctlJson('daemon stop'); await refreshStatus(); renderView('more');
+      } }, '停止守护'))));
+
+  root.appendChild(h('div', { class:'hint', style:'text-align:center;padding:8px' },
+    '濹瑶调度 v1.1.0 · 数据目录 ' + MOD + '<br>证据链算法：' + ((S.ev && S.ev.algo) || 'sha256') + ' · 采样守护 ' +
+    (st.daemon ? '运行中' : '已停止')));
+}
+
+/* ================= 路由与初始化 ================= */
+const VIEWS = { home: viewHome, chart: viewChart, batt: viewBatt, chip: viewChip, sched: viewSched, apps: viewApps, more: viewMore };
+
+let _rafPending = false;
+// 视图渲染世代号：异步块在 await 之后用它判断自己是否已过期，
+// 避免把卡片插进已被清空的旧 DOM（这是"组件时不时消失"的根因）。
+let _viewGen = 0;
+function _genTick(){ return ++_viewGen; }
+function _genAlive(g){ return g === _viewGen; }
+
+// ---- APK 数据快照：APK 在 onPageFinished 注入 window.__MOYAO_SNAPSHOT__ ----
+// 结构：{ status, power, devinfo, profile, series, ts }
+// 有快照就直接用，省掉首屏的若干次请求。
+function bootstrapFromNative(){
+  try {
+    const s = window.__MOYAO_SNAPSHOT__;
+    if (!s) return false;
+    if (s.status && !S.status) S.status = s.status;
+    if (s.power) S.power = s.power;
+    if (s.devinfo) S.devinfo = s.devinfo;
+    if (s.profile) S.profile = s.profile;
+    if (s.series && s.series.length){
+      S.series = s.series;
+      try { S.seriesRaw = { apps: s.apps || [] }; } catch(e){}
+    }
+    window.__MOYAO_SNAPSHOT__ = null;   // 只用一次
+    return true;
+  } catch(e){ return false; }
+}
+
+function renderView(name, force){
+  // 合并同一帧内的多次渲染请求；force=true 时强制重建
+  if (force) S._forceRender = true;
+  if (_rafPending) { S.view = name; return; }
+  _rafPending = true;
+  requestAnimationFrame(() => { _rafPending = false; _renderViewNow(S.view); });
+}
+function _renderViewNow(name){
+  S.view = name;
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+  $$('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + name));
+
+  // ---- 视图缓存：已渲染过且非强制刷新时，只做 CSS 显隐，不重建 DOM ----
+  // 这是"切 tab 卡顿"的主因：之前每次切换都 innerHTML='' 再重排所有卡片。
+  if (!S._rendered) S._rendered = {};
+  if (S._rendered[name] && !S._forceRender) return;
+  S._forceRender = false;
+
+  const fn = VIEWS[name];
+  if (fn) try { fn(); S._rendered[name] = 1; } catch(e){
+    console.error(e);
+    const root = $('#v-' + name);
+    if (root) root.innerHTML = '<div class="badbox" style="margin:12px">渲染错误：' +
+      String(e && e.message || e) + '<br><span class="small">' + String(e && e.stack || '').split('\n').slice(0,4).join('<br>') + '</span></div>';
+  }
+}
+$$('nav button').forEach(b => b.addEventListener('click', () => renderView(b.dataset.view)));
+
+async function loadConfig(){
+  try {
+    const txt = (await ctl('config list')).raw;
+    const map = {};
+    (txt || '').split('\n').forEach(line => {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)$/);
+      if (m) map[m[1]] = m[2].replace(/\s+#.*$/, '').trim();
+    });
+    S.cfg.ai_endpoint = map.AI_ENDPOINT;
+    S.cfg.ai_model = map.AI_MODEL;
+    S.cfg = Object.assign(S.cfg, map);
+  } catch(e){}
+}
+S.cfg = {};
+
+/* ---- 静态快照（APatch/KSU 内置 WebUI 的 SuFilePathHandler 只提供模块 webroot 里的文件，
+        页面 origin 是 https://mui.kernelsu.org，因此 fetch 127.0.0.1 必被 mixed content 拦。
+        方案：守护把 ctl 结果写成 webroot/dashboard.js 并内嵌进 index.html，
+              页面用 <script> / 内嵌 JSON 读取 —— 不需要 exec，也没有 CORS 问题 ---- */
+function parseInlineDash(){
+  try {
+    const el = document.getElementById('__dash__');
+    if (!el) return null;
+    const txt = (el.textContent || '').trim();
+    if (!txt || txt.indexOf('__MOYAO_DASH__') === 0) return null;
+    return JSON.parse(txt);
+  } catch(e){ return null; }
+}
+
+function loadDashViaScript(){
+  return new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'dashboard.js?t=' + Date.now();
+    s.onload = () => resolve(window.__MOYAO_DASH || null);
+    s.onerror = () => resolve(null);
+    (document.head || document.documentElement).appendChild(s);
+    setTimeout(() => resolve(window.__MOYAO_DASH || null), 2500);
+  });
+}
+
+async function staticInit(){
+  let j = window.__MOYAO_INLINE_DASH || parseInlineDash();
+  if (!j) j = await loadDashViaScript();
+  if (!j){
+    try {
+      const r = await fetchT('dashboard.json', 3000);
+      if (r.ok) j = await r.json();
+    } catch(e){}
+  }
+  if (!j || !j.status) return false;
+  S.status = j.status;
+  if (j.batt) S.batt = j.batt;
+  if (j.chip) S.chip = j.chip;
+  if (j.series && j.series.points) S.series = j.series.points;
+  if (j.rounds && j.rounds.rounds){ S.rounds = j.rounds.rounds; S.roundsMeta = j.rounds; }
+  if (j.sched) S.schedSnap = j.sched;
+  S.staticMode = true;
+  S.channel = 'static';
+  return true;
+}
+
+let staticTimer = null;
+function startStaticRefresh(){
+  if (staticTimer) return;
+  staticTimer = setInterval(async () => {
+    if (document.hidden) return;
+    if (await staticInit()){
+      try { computeDerived(); renderView(S.view); } catch(e){}
+    }
+  }, 15000);
+}
+
+async function boot(){
+  // ---- 强制绑定底部导航（原绑定代码在历史改动中丢失，这里保证可用）----
+  try {
+    document.querySelectorAll('nav button[data-view]').forEach(function(b){
+      if (b.__moyaoBound) return;
+      b.__moyaoBound = true;
+      b.addEventListener('click', function(ev){
+        ev.preventDefault();
+        try { renderView(b.dataset.view); } catch(e){ console.error(e); }
+      });
+      // 兜底：某些 WebView 对 click 不敏感，补 touch
+      b.addEventListener('touchend', function(ev){
+        try { renderView(b.dataset.view); } catch(e){}
+      }, { passive: true });
+    });
+  } catch(e){ console.error('nav bind fail', e); }
+  // hdSub refresh soc：用 sched status 的真实 SoC 刷新顶栏
+  setTimeout(async function(){
+    try {
+      const sc = await ctlJson('sched status');
+      if (sc && sc.soc){
+        S.socName = sc.soc;
+        const sub = $('#hdSub');
+        if (sub){
+          const parts = (sub.textContent || '').split('·').map(function(s){ return s.trim(); });
+          // 结构：型号 · SoC · 通道 · 时间
+          if (parts.length >= 2 && parts[1] !== sc.soc){
+            parts[1] = sc.soc;
+            sub.textContent = parts.join(' · ');
+          }
+        }
+      }
+    } catch(e){}
+  }, 1200);
+
+  try { applyGlass(loadGlass()); } catch(e){}
+
+  // 极简启动：HTTP 同源 → 否则静态快照 → 否则显示错误与出口按钮
+  // 优先消费 APK 注入的快照（首屏零等待）
+  const _snapOk = bootstrapFromNative();
+
+  // 无论如何都尝试初始化 HTTP 通道：
+  // 小命令走 native 更快，但 series/logs 等大数据必须走 HTTP（native 有 8s 超时）
+  try {
+    if (await httpInit()) S.httpOk = true;
+  } catch(e){ S.lastErr = e && e.message; }
+
+  // 通道选择：native 优先（更快），HTTP 作大数据兜底
+  try {
+    if (window.MoyaoNative && typeof window.MoyaoNative.ready === 'function' && window.MoyaoNative.ready()){
+      S.channel = 'native';
+    } else if (S.httpOk){
+      S.channel = 'http';
+    }
+  } catch(e){
+    if (S.httpOk) S.channel = 'http';
+  }
+
+  if (S.channel === 'http' || S.channel === 'native'){
+    // 首屏只等最关键的 status + power（并行），曲线/电池/芯片等重数据后台补
+    try {
+      if (!_snapOk) await Promise.all([
+        refreshStatus().catch(function(){}),
+        ctlJson('power').then(function(p){ S.power = p; }).catch(function(){})
+      ]);
+    } catch(e){ S.lastErr = e && e.message; }
+    renderView('home');
+    // 重数据不阻塞首屏
+    setTimeout(function(){
+      refreshHeavy().then(function(){ if (S.view === 'home') renderView('home', true); }).catch(function(){});
+    }, 250);
+    // 流畅度：只在关键数值变化时才重绘，避免每 5s 重建 DOM 造成卡顿
+    let _lastSig = '';
+    const _sig = () => {
+      const b = S.status && S.status.batt;
+      if (!b) return '';
+      return [b.soc, Math.round((b.pwr_uw || 0) / 20000), Math.round((b.temp_dc || 0) / 10)].join('|');
+    };
+    setInterval(async () => {
+      if (document.hidden || (S.channel !== 'http' && S.channel !== 'native') || window._scrolling) return;
+      try {
+        await refreshStatus();
+        try { S.power = await ctlJson('power'); } catch(e){}
+        const sig = _sig();
+        if (sig !== _lastSig){
+          _lastSig = sig;
+          if (S.view === 'home') renderView('home', true);
+        }
+      } catch(e){}
+    }, 5000);
+    setInterval(async () => {
+      if (document.hidden || (S.channel !== 'http' && S.channel !== 'native')) return;
+      if (Date.now() - S.heavyAt > 55000){ try { await refreshHeavy(); renderView(S.view); } catch(e){} }
+    }, 15000);
+    return;
+  }
+
+  try {
+    if (await staticInit()){
+      computeDerived();
+      S.channel = 'static';
+      const on = Number(S.status.daemon) === 1;
+      $('#pillDaemon').textContent = on ? '采集(快照)' : '已停止';
+      $('#pillDaemon').className = 'pill ' + (on ? 'on' : 'off');
+      renderView('home');
+      startStaticRefresh();
+      return;
+    }
+  } catch(e){ S.lastErr = e && e.message; }
+
+  renderView('home');
+}
+boot();
+</script>
+</body>
+</html>
