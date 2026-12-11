@@ -239,7 +239,37 @@ cmd_history() {
     printf ']}\n'
 }
 
+# 分析设备印象 + 使用画像，输出可执行的频率建议（JSON）
+cmd_ask_profile() {
+    _ctxfile=$1
+    [ -f "$_ctxfile" ] || { echo '{"ok":false,"err":"no_ctx"}'; return 1; }
+    _sys='你是安卓 SoC 功耗与调度工程师。基于给定的设备印象与 7 天使用画像，输出一份可直接写入的 CPU/GPU 频率方案。
+只输出一行 JSON，不要解释，格式：
+{"policy0_pct":100,"policy4_pct":55,"policy7_pct":58,"gpu_min_mhz":315,"gpu_max_mhz":676,"reason":"一句话理由"}
+约束：policy0_pct 通常 100（小核不要压）；policy4_pct 取值 40-100；policy7_pct 40-100；gpu_min_mhz/gpu_max_mhz 必须来自给定可用频率。'
+    _user=$(head -c 6000 "$_ctxfile" 2>/dev/null)
+    _body=$(json_escape_body "$_sys" "$_user")
+    _resp=$(http_post "$_body")
+    if [ -z "$_resp" ]; then echo '{"ok":false,"err":"empty_response"}'; return 1; fi
+    _content=$(extract_content "$_resp")
+    if [ -z "$_content" ]; then echo '{"ok":false,"err":"no_content"}'; return 1; fi
+    # 提取 JSON 行
+    _line=$(printf '%s\n' "$_content" | grep -o '{.*}' | head -1)
+    [ -z "$_line" ] && { echo '{"ok":false,"err":"bad_json","raw":"'"$(json_esc "$_content")"'"}'; return 1; }
+    # 转成 proposal 结构
+    _p0=$(printf '%s' "$_line" | sed -n 's/.*"policy0_pct":\([0-9]*\).*/\1/p')
+    _p4=$(printf '%s' "$_line" | sed -n 's/.*"policy4_pct":\([0-9]*\).*/\1/p')
+    _p7=$(printf '%s' "$_line" | sed -n 's/.*"policy7_pct":\([0-9]*\).*/\1/p')
+    _gmin=$(printf '%s' "$_line" | sed -n 's/.*"gpu_min_mhz":\([0-9]*\).*/\1/p')
+    _gmax=$(printf '%s' "$_line" | sed -n 's/.*"gpu_max_mhz":\([0-9]*\).*/\1/p')
+    _rsn=$(printf '%s' "$_line" | sed -n 's/.*"reason":"\([^"]*\)".*/\1/p')
+    [ -z "$_p0" ] && { echo '{"ok":false,"err":"parse_failed","raw":"'"$(json_esc "$_line")"'"}'; return 1; }
+    printf '{"ok":true,"source":"ai","pct":{"policy0":%s,"policy4":%s,"policy7":%s},"gpu":{"min_mhz":%s,"max_mhz":%s},"reason":"%s"}\n' \
+        "$_p0" "${_p4:-60}" "${_p7:-60}" "${_gmin:-315}" "${_gmax:-840}" "$(json_esc "$_rsn")"
+}
+
 case "$1" in
+    ask-profile) shift; cmd_ask_profile "$1" ;;
     prompt)  shift; cmd_prompt "$@" ;;
     analyze) shift; cmd_analyze "$@" ;;
     test)    cmd_test ;;
