@@ -140,9 +140,21 @@ thermal_restore() {
     rm -f "$TSAVE" 2>/dev/null
 }
 
+# 支持 "180" / "3m" / "3min" / "0.5h"
+parse_secs() {
+    case "$1" in
+        *h|*H) _n=$(printf '%s' "$1" | tr -d 'hH'); echo $(( ${_n%.*} * 3600 )) ;;
+        *m|*M) _n=$(printf '%s' "$1" | tr -d 'mMiInN'); echo $(( ${_n%.*} * 60 )) ;;
+        *s|*S) printf '%s' "$1" | tr -d 'sS' ;;
+        '') echo 180 ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 cmd_run() {
-    _secs=${1:-180}
+    _secs=$(parse_secs "${1:-180}")
     _conc=${2:-0}
+    case "$_secs" in ''|*[!0-9]*) _secs=180 ;; esac
     [ "$_secs" -lt 20 ] && _secs=20
     [ "$_secs" -gt 900 ] && _secs=900
     if [ "$_conc" -le 0 ]; then
@@ -318,7 +330,7 @@ cmd_curve() {
 
 case "$1" in
     run)    shift; cmd_run "$@" ;;
-    detach) shift; setsid sh "$MODDIR/stress.sh" run "$@" >/dev/null 2>&1 < /dev/null & echo '{"ok":true,"detached":true}' ;;
+    detach) shift; setsid sh "$MODDIR/stress.sh" run "$@" >/dev/null 2>&1 < /dev/null & echo "{\"ok\":true,\"detached\":true,\"secs\":$(parse_secs \"${1:-180}\")}" ;;
     progress)
         _c=$(ls -1t "$MY_DATA/stress"/*.csv 2>/dev/null | head -1)
         if [ -z "$_c" ]; then echo '{"ok":false,"err":"no_csv"}'; else
