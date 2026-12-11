@@ -201,15 +201,16 @@ cmd_analyze() {
 }
 
 cmd_key() {
-    case "$2" in
+    # 用法：ai key <value> | ai key set <value> | ai key setb64 <b64> | ai key clear | ai key status
+    case "$1" in
         set)
-            [ -z "$3" ] && { echo '{"ok":false,"err":"empty"}'; return 1; }
-            printf '%s' "$3" > "$AI_KEY_FILE"
+            [ -z "$2" ] && { echo '{"ok":false,"err":"empty"}'; return 1; }
+            printf '%s' "$2" > "$AI_KEY_FILE"
             chmod 0600 "$AI_KEY_FILE" 2>/dev/null
             echo '{"ok":true}' ;;
         setb64)
-            [ -z "$3" ] && { echo '{"ok":false,"err":"empty"}'; return 1; }
-            printf '%s' "$3" | base64 -d > "$AI_KEY_FILE" 2>/dev/null
+            [ -z "$2" ] && { echo '{"ok":false,"err":"empty"}'; return 1; }
+            printf '%s' "$2" | base64 -d > "$AI_KEY_FILE" 2>/dev/null
             chmod 0600 "$AI_KEY_FILE" 2>/dev/null
             echo '{"ok":true}' ;;
         clear)
@@ -217,12 +218,18 @@ cmd_key() {
             echo '{"ok":true}' ;;
         status)
             if [ -s "$AI_KEY_FILE" ]; then
-                _p=$(cut -c1-4 "$AI_KEY_FILE" 2>/dev/null)
-                printf '{"ok":true,"configured":true,"hint":"%s****"}\n' "$_p"
+                _p=$(cut -c1-6 "$AI_KEY_FILE" 2>/dev/null)
+                printf '{"ok":true,"configured":true,"prefix":"%s","model":"%s"}\n' "$_p" "$(cfg_get AI_MODEL deepseek-chat)"
             else
                 echo '{"ok":true,"configured":false}'
             fi ;;
-        *) echo '{"ok":false,"err":"usage"}'; return 1 ;;
+        '')
+            echo '{"ok":false,"err":"usage"}' ;;
+        *)
+            # 直接传 key 值
+            printf '%s' "$1" > "$AI_KEY_FILE"
+            chmod 0600 "$AI_KEY_FILE" 2>/dev/null
+            echo '{"ok":true}' ;;
     esac
 }
 
@@ -243,29 +250,54 @@ cmd_history() {
 cmd_ask_profile() {
     _ctxfile=$1
     [ -f "$_ctxfile" ] || { echo '{"ok":false,"err":"no_ctx"}'; return 1; }
-    _sys='你是安卓 SoC 功耗与调度工程师。基于给定的设备印象与 7 天使用画像，输出一份可直接写入的 CPU/GPU 频率方案。
-只输出一行 JSON，不要解释，格式：
+    _ep=$(cfg_get AI_ENDPOINT "https://api.deepseek.com/v1/chat/completions")
+    _model=$(cfg_get AI_MODEL "deepseek-chat")
+    _sys='你是安卓 SoC 功耗与调度工程师。基于给定的设备印象与使用画像，输出一份可直接写入的频率方案。
+只输出一行 JSON，不要任何解释，格式：
 {"policy0_pct":100,"policy4_pct":55,"policy7_pct":58,"gpu_min_mhz":315,"gpu_max_mhz":676,"reason":"一句话理由"}
-约束：policy0_pct 通常 100（小核不要压）；policy4_pct 取值 40-100；policy7_pct 40-100；gpu_min_mhz/gpu_max_mhz 必须来自给定可用频率。'
+约束：policy0_pct 通常 100（小核不要压）；policy4_pct 40-100；policy7_pct 40-100；gpu 频率必须来自给定可用频率。'
     _user=$(head -c 6000 "$_ctxfile" 2>/dev/null)
-    _body=$(json_escape_body "$_sys" "$_user")
-    _resp=$(http_post "$_body")
-    if [ -z "$_resp" ]; then echo '{"ok":false,"err":"empty_response"}'; return 1; fi
-    _content=$(extract_content "$_resp")
-    if [ -z "$_content" ]; then echo '{"ok":false,"err":"no_content"}'; return 1; fi
-    # 提取 JSON 行
-    _line=$(printf '%s\n' "$_content" | grep -o '{.*}' | head -1)
-    [ -z "$_line" ] && { echo '{"ok":false,"err":"bad_json","raw":"'"$(json_esc "$_content")"'"}'; return 1; }
-    # 转成 proposal 结构
-    _p0=$(printf '%s' "$_line" | sed -n 's/.*"policy0_pct":\([0-9]*\).*/\1/p')
-    _p4=$(printf '%s' "$_line" | sed -n 's/.*"policy4_pct":\([0-9]*\).*/\1/p')
-    _p7=$(printf '%s' "$_line" | sed -n 's/.*"policy7_pct":\([0-9]*\).*/\1/p')
-    _gmin=$(printf '%s' "$_line" | sed -n 's/.*"gpu_min_mhz":\([0-9]*\).*/\1/p')
-    _gmax=$(printf '%s' "$_line" | sed -n 's/.*"gpu_max_mhz":\([0-9]*\).*/\1/p')
-    _rsn=$(printf '%s' "$_line" | sed -n 's/.*"reason":"\([^"]*\)".*/\1/p')
-    [ -z "$_p0" ] && { echo '{"ok":false,"err":"parse_failed","raw":"'"$(json_esc "$_line")"'"}'; return 1; }
-    printf '{"ok":true,"source":"ai","pct":{"policy0":%s,"policy4":%s,"policy7":%s},"gpu":{"min_mhz":%s,"max_mhz":%s},"reason":"%s"}\n' \
-        "$_p0" "${_p4:-60}" "${_p7:-60}" "${_gmin:-315}" "${_gmax:-840}" "$(json_esc "$_rsn")"
+    _prompt=$(printf '%s\n\n=== 设备数据 ===\n%s' "$_sys" "$_user")
+    _body=$MY_DATA/.ai_body.json
+    _out=$MY_DATA/.ai_resp.json
+    json_body "$_prompt" > "$_body" 2>/dev/null
+    http_post "$_ep" "$_body" "$_out"
+    _rc=$?
+    if [ "$_rc" != "0" ] || [ ! -s "$_out" ]; then
+        printf '{"ok":false,"err":"http_%s","endpoint":"%s"}\n' "$_rc" "$(json_esc "$_ep")"
+        rm -f "$_body" 2>/dev/null
+        return 3
+    fi
+    _content=$(extract_content "$_out" 2>/dev/null)
+    if [ -z "$_content" ]; then
+        _err=$(head -c 240 "$_out" 2>/dev/null | tr -d '\n')
+        rm -f "$_out" 2>/dev/null
+        printf '{"ok":false,"err":"no_content","raw":"%s"}\n' "$(json_esc "$_err")"
+        return 4
+    fi
+    rm -f "$_out" 2>/dev/null
+    _line=$(printf '%s\n' "$_content" | grep -o '{[^{}]*}' | head -1)
+    [ -z "$_line" ] && _line=$(printf '%s' "$_content" | tr -d '\n' | sed -n 's/.*\({.*}\)).*/\1/p' | head -1)
+    if [ -z "$_line" ]; then
+        printf '{"ok":false,"err":"bad_json","raw":"%s"}\n' "$(json_esc "$_content")"
+        return 5
+    fi
+    _p0=$(printf '%s' "$_line" | sed -n 's/.*"policy0_pct":[[:space:]]*\([0-9]*\).*/\1/p')
+    _p4=$(printf '%s' "$_line" | sed -n 's/.*"policy4_pct":[[:space:]]*\([0-9]*\).*/\1/p')
+    _p7=$(printf '%s' "$_line" | sed -n 's/.*"policy7_pct":[[:space:]]*\([0-9]*\).*/\1/p')
+    _gmin=$(printf '%s' "$_line" | sed -n 's/.*"gpu_min_mhz":[[:space:]]*\([0-9]*\).*/\1/p')
+    _gmax=$(printf '%s' "$_line" | sed -n 's/.*"gpu_max_mhz":[[:space:]]*\([0-9]*\).*/\1/p')
+    _rsn=$(printf '%s' "$_line" | sed -n 's/.*"reason":[[:space:]]*"\([^"]*\)".*/\1/p')
+    if [ -z "$_p0" ]; then
+        printf '{"ok":false,"err":"parse_failed","raw":"%s"}\n' "$(json_esc "$_line")"
+        return 6
+    fi
+    # 同步写 proposal，便于 profile apply
+    printf '{"ts":%s,"mode":"ai","source":"ai","pct":{"policy0":%s,"policy4":%s,"policy7":%s},"gpu":{"min_mhz":%s,"max_mhz":%s},"reason":"%s"}\n' \
+        "$(now_ts)" "$_p0" "${_p4:-60}" "${_p7:-60}" "${_gmin:-315}" "${_gmax:-840}" "$(json_esc "$_rsn")" \
+        > "$MY_DATA/proposal.json" 2>/dev/null
+    printf '{"ok":true,"source":"ai","model":"%s","pct":{"policy0":%s,"policy4":%s,"policy7":%s},"gpu":{"min_mhz":%s,"max_mhz":%s},"reason":"%s"}\n' \
+        "$(json_esc "$_model")" "$_p0" "${_p4:-60}" "${_p7:-60}" "${_gmin:-315}" "${_gmax:-840}" "$(json_esc "$_rsn")"
 }
 
 case "$1" in
