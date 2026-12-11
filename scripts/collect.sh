@@ -250,6 +250,10 @@ cmd_daemon() {
         _t0=$(now_ts)
         do_sample >/dev/null 2>&1
         _prev_samples_now=$((_prev_samples_now + 1))
+        # 夜间 AI 自动调试：每 30 次采样（约 5 分钟）检查一次条件
+        if [ $(( _prev_samples_now % 30 )) -eq 0 ] && [ -f "$MODDIR/autotune.sh" ]; then
+            ( sh "$MODDIR/autotune.sh" tick >/dev/null 2>&1 ) &
+        fi
         # 场景自动切档：每 2 次采样（约 20s）检测前台并按映射切换
         if [ $(( _prev_samples_now % 2 )) -eq 1 ] && [ -f "$MODDIR/sched.sh" ]; then
             ( sh "$MODDIR/sched.sh" tick >/dev/null 2>&1 ) &
