@@ -432,5 +432,5 @@ git tag v1.9.0 && git push origin v1.9.0
 
 ## 许可
 
-MIT License · 作者 YG
+MIT License · 作者 LINMEYAO
 
