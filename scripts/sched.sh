@@ -377,6 +377,28 @@ cmd_gov() {
     fi
 }
 
+cmd_custom() {  # $1=p0 $2=p4 $3=p7  写入自定义百分比
+    _c0=${1:-100}; _c4=${2:-58}; _c7=${3:-60}
+    _ok=0; _i=0
+    for d in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$d" ] || continue
+        _i=$((_i + 1))
+        case "$_i" in
+            1) _p=$_c0 ;;
+            2) _p=$_c4 ;;
+            *) _p=$_c7 ;;
+        esac
+        _hw=$(numz "$(cat "$d/cpuinfo_max_freq" 2>/dev/null)")
+        [ "$_hw" -le 0 ] && continue
+        _t=$(( _hw * _p / 100 ))
+        _v=$(sh "$MODDIR/sched.sh" set "$(basename "$d")" "$_t" 2>/dev/null)
+        case "$_v" in *'"ok":true'*) _ok=$((_ok + 1)) ;; esac
+    done
+    _a=$(current_auto); [ -z "$_a" ] && _a=off
+    printf 'mode=custom\nauto=%s\npct=%s/%s/%s\napplied_ts=%s\n' "$_a" "$_c0" "$_c4" "$_c7" "$(now_ts)" > "$SCHED_STATE"
+    printf '{"ok":true,"mode":"custom","pct":[%s,%s,%s],"applied":%s}\n' "$_c0" "$_c4" "$_c7" "$_ok"
+}
+
 cmd_reset() {
     _n=0
     for d in /sys/devices/system/cpu/cpufreq/policy*; do
@@ -414,5 +436,6 @@ case "$1" in
     gov)      shift; cmd_gov "$1" "$2" ;;
     gpu)      shift; cmd_gpu "$@" ;;
     reset)    cmd_reset ;;
+    custom)   shift; cmd_custom "$1" "$2" "$3" ;;
     *)        cmd_status ;;
 esac
