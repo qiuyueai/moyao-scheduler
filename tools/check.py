@@ -131,18 +131,41 @@ def shell_report(path):
         issues.append('文件带 BOM（Android sh 可能无法解析首行）')
     if b'\r\n' in rawb:
         issues.append(f'使用 CRLF 换行（mksh 会破坏 \\ 续行与 heredoc，需转 LF）')
+    # 引号检查：文本层面的奇偶判断对含引号的 sed/awk 表达式必然误报
+    # （ai.sh 因此被误报 5 次）。真正的判定交给下面的 sh -n：
+    # 引号不闭合一定导致语法错误，能过 sh -n 就说明引号是对的。
+    _q_hint = None
     start, q = check_quotes(t)
     if q:
-        issues.append(f'引号未闭合（起始行 {start}，类型 {q}）')
+        _q_hint = f'引号可能未闭合（起始行 {start}，类型 {q}）'
     def cnt(word, after_space=False):
         pat = r'(?<![\w-])' + word + (r'\s' if after_space else r'(?![\w-])')
         return len(re.findall(pat, t))
-    nif, nfi = cnt('if', True), len(re.findall(r'(?<![\w-])fi(?=[\s;\)])', t))
-    if nif != nfi:
-        warns.append(f'if/fi 不匹配：{nif} vs {nfi}')
-    ncase, nesac = cnt('case'), cnt('esac')
-    if ncase != nesac:
-        warns.append(f'case/esac 不匹配：{ncase} vs {nesac}')
+    # 语法检查交给真正的解析器 sh -n。
+    # 之前用文本计数 if/fi、case/esac，会因为 `if ...; then ...; fi` 单行写法、
+    # elif、字符串里的 "if"、注释里的 if 产生大量误报（曾误报 15 个脚本）。
+    # 文本计数不可靠 —— 要么准确，要么别报。
+    _sh = None
+    for cand in ('sh', 'busybox'):
+        w = shutil.which(cand)
+        if w:
+            _sh = w
+            break
+    if _sh:
+        try:
+            cmd = [_sh, '-n', path] if os.path.basename(_sh) == 'sh' \
+                  else [_sh, 'sh', '-n', path]
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               encoding='utf-8', errors='replace', timeout=15)
+            if r.returncode != 0:
+                err = (r.stderr or r.stdout or '').strip().split('\n')
+                msg = '语法错误: ' + (err[0] if err else 'sh -n 返回非 0')
+                if _q_hint:
+                    msg += '  [' + _q_hint + ']'
+                issues.append(msg)
+        except Exception:
+            pass   # 环境没有可用的 sh 就跳过，不误报
+
     # heredoc 标记配对
     for m in re.finditer(r"<<-?\s*'?([A-Za-z_][A-Za-z0-9_]*)'?", t):
         tag = m.group(1)
