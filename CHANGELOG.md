@@ -2,165 +2,115 @@
 
 ## v2.0.0（正式版）
 
-**原生 APK 重构 + 强行接管调度 + 6 个真 bug 修复**
+**原生 APK 重构 · 强行接管调度 · AI 功能修复 · 7 个真 bug**
 
 ### 新增能力
+
 - **强行接管调度** `sched takeover on|off|status|maintain`
-  - 守护每 8 次采样校正频率上限
-  - 实测：压制 844800 → maintain → 自动改回 1785600
-- **换机体检** `selfcheck.sh`（9 类 35 项，实测 PASS 35 / FAIL 0）
-- **调度验证** `verify.sh`（full / clamped / nochange 判定）
-- **掉帧采集** `jank.sh`（接 autotune 负反馈，>5% 回退 5%）
-- **电池健康分级** `battery.sh`（预判/实测 + 魔改检测）
-- **充电管理** `charge.sh`（限流/上限/夜间慢充/温保）
-- **规则引擎** `rules.sh`（条件 → 动作）
-- **阅读档** `sched mode reading`（70/45/40，实测生效）
+  - 守护每 8 次采样校正各簇 `scaling_max_freq`，被温控/第三方模块改写会自动改回
+  - 联动 `thermal takeover` 解除温控限频
+  - 实测闭环：压制 policy7 → 844800 → maintain → 自动恢复 1785600
+  - 切档时同步接管记录的档位（`takeover_sync`），不会一直维持开启时的旧档
+- **模块完整性自检** `integrity.sh`（7 大类 43 项）
+  - 文件完整性：26 个脚本 + module.prop + webroot
+  - 配置完整性：lab.conf（INTERVAL / RETENTION_DAYS / FAST_INTERVAL）
+  - 数据目录：data / logs / evidence / learn / stress / calib / export / www
+  - 功能可用性：20 个 ctl.sh 子命令冒烟测试
+  - 版本一致性：module.prop / WebUI / CHANGELOG
+  - 依赖完整性：awk/sed/grep/curl/dumpsys 等 14 项
+  - 权限完整性：root / 目录权限 / 脚本 LF 换行
+  - 支持 `integrity.sh json` 输出给 WebUI/APK
+- **设备自检** `selfcheck.sh`（9 大类 36 项）：SoC / 电池节点 / CPU 频率 / GPU / 温控 / 充电 / root / 命令 / 数据目录
+- **调度验证** `verify.sh`：四档各稳定数秒，判定 `full` / `clamped` / `nochange`
+- **掉帧采集** `jank.sh`：`dumpsys gfxinfo` 解析，接 autotune 负反馈（>5% 回退 5%）
+- **电池健康分级** `battery.sh`：预判/实测双模式 + 魔改检测（4 信号）
+- **充电管理** `charge.sh`：限流 / 上限 / 夜间慢充 / 温保（仅 `constant_charge_current` 可写）
+- **规则引擎** `rules.sh`：条件 → 动作，守护每 2 分钟评估
+- **阅读档** `sched mode reading`：70/45/40，实测生效
 
 ### 修复的真 bug
 
-| # | Bug | 根因 |
-|---|---|---|
-| 1 | `reading` 档完全不生效 | `apply_mode` 白名单漏了 `reading` |
-| 2 | APK 构建失败（d8） | 118 class 路径超 Windows 8191 命令行限制 → 改 jar 输入 |
-| 3 | AppsPage 构造崩溃 | `addView` 重复挂载同一 View |
-| 4 | `detect_cells` 变量覆盖 | 内部 `for _f` 覆盖调用方日志路径变量 → 加 `dcv_` 前缀 |
-| 5 | `soc_family` 死分支 | `lahaina`/`kona` 在拼接串里永远匹配不到 |
-| 6 | APK series 空白 | native 桥 8s 超时截断 144KB 数据 → 大数据走 HTTP |
+| # | 问题 | 根因 | 影响 |
+|---|---|---|---|
+| 1 | `reading` 档完全不生效 | `apply_mode` 的白名单只列了 `daily\|game\|turbo\|default` | 目标 70/45/40，实际仍是 100/turbo 残留 |
+| 2 | APK 构建在 d8 步骤失败 | 118 个 `class` 路径拼成一条命令，8500 字符 > Windows 8191 上限 | 无法出包 |
+| 3 | `AppsPage` 构造崩溃（点「应用」显示“页面构造失败”） | `tools.addView(refreshRow, rlp)` 与 `tools.addView(refreshRow)` 重复挂载同一 View | 应用管理不可用 |
+| 4 | `detect_cells` 静默读空文件 | 内部 `for _f in voltage_max_design ...` 覆盖了调用方的 `_f`（日志路径变量） | 放电统计全变 -1 |
+| 5 | `soc_family` 的 `lahaina`/`kona` 是死分支 | `case "$_m-$_p"` 匹配拼接串，不带通配的名字永远命中不到 | 只给 `ro.board.platform` 的 ROM 降级成 generic |
+| 6 | **`ai prompt` 从不发送请求** | `cmd_prompt() { build_prompt "$1"; }` 只拼字符串，没调 API | WebUI/APK 点「AI 分析」拿到的永远是 prompt 本身——“AI 不能用”的直接原因 |
+| 7 | `ai key setb64` 写入后读不到 | toybox 的 base64 解码参数在不同 Android 版本上是 `-d`/`--decode`/`-D`，原代码硬编码 `-d` | Key 配置看似成功，实际写了个空文件 |
 
-### 原生 APK（开发版 3.0）
-- 7 页面：概览 / 曲线 / 电池 / 芯片 / 调度 / 应用 / 更多
-- 14 个类 / 4200 行 / 129 KB
-- 架构：线程池 + TTL 缓存 + View 切换不重建
-- 手工工具链：aapt2 → javac → jar → d8 → zipalign → apksigner
+### AI 功能（v2.0.0 完整验证）
 
-### 工程
-- `check.py` 豁免 sed/awk 行（修误报）
-- CI 接入 `test_algo.js` + `check.py`
-- 中文路径导致 aapt2/aapt 崩溃 → 工具链移到英文路径
+- **8 家厂商预选**：DeepSeek / OpenAI / 智谱 GLM / 通义千问 / 月之暗面 / 硅基流动 / 本地 Ollama / 自定义
+- **模型拉取开关**：关闭时只用预设不请求 `/v1/models`；开启时从厂商拉取
+- **`ai prompt <问题>`** 真实发送，返回 AI 回答
+- **`ai analyze`** 读取 `logs/` 最近一次抓取（logcat + dmesg + dumpsys），返回 `summary` + `findings` 数组
+- **`profile ai`** 输出调优建议（pct / gpu / reason）
+- **`ai history`** 历史记录
 
----
-
-## v2.0.0
-
-### 调度与温控
-- **阅读档** `sched reading`：小核 70% / 中核 45% / 大核 40%，熄屏、听歌、看小说场景再省 15–20%
-- **接管模式** `thermal takeover on|off|maintain`：开启后由模块持续维持限频解除（守护每 5 分钟维护一次），重启失效
-- 场景自动切换识别音乐/阅读类应用 → `reading` 档
-
-### 数据准确性
-- **熄屏基线**：`baseline_uw` 不再恒为 0，改用最近熄屏样本的 **P10** 滚动估计
-- **能量积分**：`energy_wh` 优先用采样积分得到的 `en_uwh`，退化时才用容量×标称电压
-- **日志滚动**：自动清理 30 天前的 `data/*.log`
-- **电池健康分级**（`battery.sh`）：预判/实测双模式 + 魔改检测（容量比 >120% / <60% / 低循环衰减 / 循环数缺失）
-
-### 掉帧率负反馈
-- 新增 `jank.sh`：解析 `dumpsys gfxinfo` 的掉帧率、p50/p90/p95/p99
-- **autotune 闭环**：每夜调优后采样一次掉帧率，**>5% 自动回退 5%**，记入证据链 `jank_rollback`
-- 本机实测：`jank_pct 8.77%`、`p50 5ms / p90 19ms / p95 121ms`
-
-### WebUI
-- **顶栏精简**：「濹瑶调度 / 采集中」移入「更多」页运行状态卡，顶部只留 28px 细条（型号·SoC·通道·时间 + 状态点）
-- **功率图多图层**：功率面积（左轴）+ CPU/GPU 频率（右轴）+ 温度 + 亮屏带，五层叠加
-- **AI 与设备印象合并**：印象卡改名「AI · 设备印象与学习」，AI 设置卡紧邻展示
-- **首屏 20–30 秒 → 8 秒**：boot 只并行等 `status + power`，重数据后台补
-- **三个数字接 `ctl power`**：充电/放电语义分开，充电时不再显示假的整机功率与续航
-- **设备参数卡不再消失**：`S.profile` 缓存 + 每次渲染重绘
-
-### 工程
-- `check.py` 引号检查豁免 `sed/awk/tr/grep/cut/sort` 行（修掉 `ai.sh` 的反复误报）
-- CI 增加 `test_algo.js` 算法测试与 `check.py` 结构校验
-- 作者名更正：`YG` → `LINMEYAO`
-
-## v2.0.0 追加（电芯识别）
-
-### 电芯数与电压归一
-- **三依据自动识别**：手动配置 > oltage_max_design（满电设计电压）> 当前电压量级
-  - ≤5.0V → 1S；≤9.5V → 2S；否则 3S
-- **人工纠正**：ctl config set BATT_CELLS auto|1|2|3，WebUI「更多」页有按钮组
-- **合理性校验**：单芯归一后须落在 3.0–4.5V，超出则 olt_ok:false 并在 UI 标红
-- **单芯电压**：新增 cell_volt_uv，电量环显示「2S · 单芯 4.33V」
-- **能量语义修正**：energy_wh = 剩余能量（容量×单芯标称 3.85V）；累计放电量独立为 en_wh_total
-- MIX 4 实测：cells=2、cell_volt_uv=4328000、olt_ok=true
-- 手动设为 1S 时正确报警：cell_volt_uv=8656000、olt_ok=false
-
-### 修复
-- detect_cells() 内部循环变量 _f 覆盖了调用方的日志路径变量，导致放电统计读空文件 → 全部改为 dcv_ 前缀
-
-## v2.0.0 追加（充电管理 · 规则引擎 · 单元测试）
-
-### 充电管理（`scripts/charge.sh`）
-
-**先做了能力探测，结论决定了实现方式**：
-
-| 节点 | 实测结果 | 是否采用 |
-|---|---|---|
-| `constant_charge_current` | 可写，3400→1500mA 生效 | ✅ 唯一抓手 |
-| `voltage_max` | 写入被拒（Permission denied，内核锁） | ❌ |
-| `usb/input_current_limit` | 写入即被覆盖 | ❌ |
-| `charge_control_limit` | 可写但不改变电压（是电流档位） | ❌ |
-
-由于**无法直接设定截止电压**，「充电上限」改为「SOC 到线后把电流压到最低」实现。
-
-- `charge status` 当前状态（含是否可写）
-- `charge limit <mA>` 限流（300–4000）
-- `charge max <pct>` 充电上限（50–100）
-- `charge night on|off` 夜间慢充（22:00–07:00 自动 1A）
-- `charge temp <℃>` 温度保护（>阈值电流减半）
-- `charge apply` 守护周期套用
-- `charge restore` 恢复出厂值
-
-真机实测：`{"applied":true,"from_ma":3400,"to_ma":1500}` → 恢复 `3400000` ✅
-首次运行自动备份原值到 `data/charge_orig.conf`。
-
-### 规则引擎（`scripts/rules.sh`）
-
-把已有的切档/冻结/限充/温控串成「条件 → 动作」：
-
-```bash
-ctl rules add lowbat "soc<15" "charge_limit=1000,log=battery_low"
-ctl rules list | test <name> | enable/disable | del
+实测输出：
+```
+ai prompt  → "正常：电量96%接近满充、34°C在安全温区内，0.8W整机功耗对充电末期的
+              涓流/维持阶段属合理水平；但需结合充电电流、电池电压与热区分布确认，
+              现有数据不足以判定异常。"
+ai analyze → {"summary":"数据仅覆盖充电中约9分钟…","findings":["设备为sm8350…",
+              "标定state=idle、rounds=0…", …]}
+profile ai → {"pct":{"policy0":100,"policy4":58,"policy7":60},
+              "gpu":{"min_mhz":315,"max_mhz":676},
+              "reason":"日常轻载仅232秒亮屏、GPU均值315MHz，压低大核与GPU上限控温省电"}
 ```
 
-- **条件**：`soc>N` `soc<N` `temp>N` `charging=0|1` `screen=0|1` `time>=N` `fg=<pkg>` `any`，逗号分隔表示「与」
-- **动作**：`mode=` `freeze=` `charge_max=` `charge_limit=` `thermal=` `log=`
-- 守护每 2 分钟评估一次，命中写 `data/rules.log`
+### 日志体系
 
-### common.sh 四个真 bug 修复（由单元测试发现）
+| 日志 | 路径 | 内容 |
+|---|---|---|
+| 采样 | `data/YYYYMMDD.log` | 27 列：电量/电流/电压/功率/温度/CPU/GPU/内存/进程… |
+| 证据链 | `evidence/chain.log` | 哈希链 |
+| 系统日志抓取 | `logs/<时间戳>/` | logcat + dmesg + dumpsys + 节点快照 |
+| 场景切换 | `scene.log` | 前台应用 → 档位变更 |
+| 自动调优 | `autotune.log` | 每晚调优记录 |
+| 规则命中 | `rules.log` | 规则触发记录 |
+| 充电 | `charge.log` | 限流/恢复记录 |
+| 掉帧 | `jank.log` | 掉帧率历史 |
 
-| # | 函数 | 问题 | 影响 |
-|---|---|---|---|
-| 1 | `numz` | 任意位置 `-` 都放行（`-`、`1-2` 原样返回） | 下游 `$(( ))` 语法错 |
-| 2 | `json_esc` | 换行/回车被 **删除** 而非转义 | 多行文本写 JSON 时粘成一行 |
-| 3 | `read_unit_v` | 用 `read`，EOF 无换行时返回非 0 被误判为失败 | 某些内核节点静默读成 0 |
-| 4 | `soc_family` | `lahaina`/`kona` 分支永远不命中（case 拼接含 `-`） | 只给 platform 的 ROM 降到 generic |
+**AI 会读这些日志**：`ai.sh` 找 `logs/` 最近一批，经 `loggrab.sh analyze` 摘要后拼进 prompt。
 
-修复后又发现 `*-kona` 通配过宽（`sm8150-kona` 被误判成 865），收窄为 `-kona`。
+### 原生 APK（开发版 3.0，未随模块分发）
 
-### 单元测试（`tests/test_shell.sh`）
+- 7 页面：概览 / 曲线 / 电池 / 芯片 / 调度 / 应用 / 更多
+- 14 个类 / 4200 行 / 129 KB
+- 架构：线程池 + TTL 缓存 + View 切换不重建（切 tab 不卡的根本原因）
+- 手工工具链（无 Gradle）：`aapt2 → javac → jar → d8 → zipalign → apksigner`
 
-- 67 个断言，**PASS 67 / FAIL 0**，5 项因依赖真机 sysfs 跳过
-- 覆盖 `numz` / `json_esc` / `read_unit` / `detect_unit_scale` / `cells_volt_ok` / `soc_family`
-- `STRICT=1` 模式可把已知规格偏差计入 FAIL，用于回归门禁
-- 用 mktemp 造桩 sysfs，`trap` 清理，纯 POSIX（无 bashism）
+### 实测数据（小米 MIX 4 / 骁龙 888+）
 
-### WebUI 拆分（第一步）
+```
+完整功能测试      PASS 34 / FAIL 0        （13 大类）
+模块完整性自检    PASS 43 / WARN 1 / FAIL 0（7 大类）
+设备自检          PASS 36 / WARN 0 / FAIL 0（9 大类）
+shell 单测        PASS 67 / FAIL 0        （67 断言）
+check.py          错误 0 / 警告 0
 
-- `webroot/src/power-chart.js`：`chartToggles` / `chartLegend` / `drawPower` 独立成模块
-- `webroot/index.src.html`：保留 `/* @@INJECT:power-chart */` 占位
-- `tools/build_webui.py`：构建时内联为单文件 `index.html`（可重复构建）
-- 图例现在**可点击切换图层**（前三次失败是因为在主文件里正则挖洞吃掉了相邻代码）
+3 分钟压测（8 线程）
+  峰值频率   2995200 kHz = 2.995 GHz
+  峰值功率   5.40 W
+  温度峰值   CPU 81.6℃ / SoC 81.9℃
+  温度平台   78.9℃（第 10 秒到达）
+  稳态温度   80.7℃
+  降频点     第 38 秒 @ 78.6℃  2995200 → 2688000（-4.1%）
+```
 
-### 印象可视化
+### 工程改进
 
-「更多」页印象卡新增：SOH 对比条（含 80% 寿命线）、标定进度条（N/20）、近 7 天功率/温度/亮屏均值条。
+- `check.py` 改用 `sh -n` 做语法检查，替代文本计数的 `if/fi`、引号奇偶判断
+  （后者对 `if ...; then ...; fi` 单行写法、`elif`、sed/awk 表达式必然误报，曾误报 15 个脚本）
+- APK 工具链必须放在英文路径（中文路径导致 `aapt2` 报「数据无效」、`aapt` 报「illegal byte sequence」）
+- JDK 17 移除了 `-bootclasspath`，改用 `--release 11 -classpath android.jar`
+- d8 改用 jar 输入，绕开 Windows 8191 命令行限制
+- `package.py` 排除 `apk/` 目录，模块包从 318 KB 降到 251 KB
 
 ---
-
-### 已知未完成
-- 功率图图例点击切换图层（三次尝试均破坏 JS 结构，列入 WebUI 重构）
-
----
-
 
 ## v1.9.0
 
