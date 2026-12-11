@@ -31,6 +31,16 @@
 | AI 分析 | 自备 OpenAI 兼容 API：把统计+日志摘要发给模型，返回诊断与调优建议 | `scripts/ai.sh` |
 | 自动调优 | AI 只输出**行式协议**，由 `tune.sh` 白名单执行，支持快照回滚 | `scripts/tune.sh` |
 
+## 已测试机型
+
+| 机型 | SoC | 系统 | 状态 | 备注 |
+|---|---|---|---|---|
+| 小米 MIX 4（2106118C / odin） | 骁龙 888+（SM8350-AC） | Android 17 / SDK 37 | ✅ 主力测试机 | 双电芯 4500mAh，120Hz，全功能验证通过 |
+| 其它骁龙机型 | SM8xxx | Android 12+ | ⚪ 待验证 | 走通用模型，欢迎提交实测数据 |
+
+> 小米 MIX 4 实测数据：满血大核 2995MHz / 中核 2419MHz / 整机 4.45W / 温度平台 ≈79℃（详见 `docs/` 与 `CHANGELOG.md` v1.7.0）。
+
+
 ## 2. 安装
 
 1. 从 [Releases](https://github.com/qiuyueai/moyao-scheduler/releases) 下载最新 `moyao-scheduler-v1.3.0.zip`。
