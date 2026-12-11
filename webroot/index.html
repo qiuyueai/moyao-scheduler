@@ -1233,6 +1233,54 @@ function viewHome(){
           }).catch(()=>{ S.staticMode = true; renderView('home'); startStaticRefresh(); });
         } }, '尝试桥接'))));
   }
+  // ---- 设备参数卡（异步填充，失败不影响主渲染）----
+  try {
+    if (!S.devCard && S.status && S.status.dev){
+      const dv = S.status.dev || {};
+      const card = h('div', { class:'card', 'data-devcard':'1', style:'margin-bottom:10px' },
+        h('div', { class:'card-head' }, h('h3', null, '设备参数'), h('span', { class:'small dim' }, dv.device || dv.model || '')),
+        h('div', { class:'grid g2' },
+          h('div', null, h('div', { class:'small dim' }, '机型'), h('div', { id:'dv-name' }, '--')),
+          h('div', null, h('div', { class:'small dim' }, 'SoC'), h('div', { id:'dv-soc' }, dv.soc_hint || '--'))),
+        h('div', { class:'grid g2', style:'margin-top:6px' },
+          h('div', null, h('div', { class:'small dim' }, 'Android'), h('div', { id:'dv-android' }, dv.android || '--')),
+          h('div', null, h('div', { class:'small dim' }, '内存'), h('div', { id:'dv-mem' }, '--'))),
+        h('div', { class:'grid g2', style:'margin-top:6px' },
+          h('div', null, h('div', { class:'small dim' }, 'GPU'), h('div', { id:'dv-gpu' }, '--')),
+          h('div', null, h('div', { class:'small dim' }, '屏幕'), h('div', { id:'dv-screen' }, '--'))),
+        h('div', { class:'grid g2', style:'margin-top:6px' },
+          h('div', null, h('div', { class:'small dim' }, '电池'), h('div', { id:'dv-batt' }, '--')),
+          h('div', null, h('div', { class:'small dim' }, '充电'), h('div', { id:'dv-charge' }, '--'))),
+        h('div', { class:'small dim', style:'margin-top:8px', id:'dv-cpu' }, 'CPU 拓扑：--'));
+      root.appendChild(card);
+      S.devCard = true;
+      // 异步取详细参数
+      (async () => {
+        try {
+          const pf = await ctlJson('profile show');
+          if (pf && pf.hw){
+            const u = (id, v) => { const el = document.getElementById(id); if (el && v) el.textContent = v; };
+            u('dv-name', (pf.hw.brand || '') + ' ' + (pf.hw.model || ''));
+            u('dv-soc', pf.hw.soc || '');
+            u('dv-android', 'Android ' + (pf.hw.android || '') + ' (SDK ' + (pf.hw.sdk || '') + ')');
+            u('dv-mem', ((pf.hw.mem_kb || 0) / 1048576).toFixed(1) + ' GB');
+            u('dv-gpu', (pf.hw.gpu || '') + (pf.hw.gpu_levels ? ' · ' + pf.hw.gpu_levels + ' 档' : ''));
+            if (pf.cpu && pf.cpu.length){
+              u('dv-cpu', 'CPU 拓扑：' + pf.cpu.map(c => c.policy + '(' + (c.cpus || '').split(',').length + '核@' + (c.hw_khz / 1000).toFixed(0) + 'MHz)').join(' '));
+            }
+          }
+          const sc = await ctlJson('sched status');
+          if (sc && sc.soc){ const el = document.getElementById('dv-soc'); if (el) el.textContent = sc.soc; }
+          const pw = S.power || (await ctlJson('power'));
+          if (pw && pw.nominal_wh){
+            const el = document.getElementById('dv-batt');
+            if (el) el.textContent = (pw.nominal_wh).toFixed(1) + ' Wh · ' + (pw.cells || 1) + ' 电芯';
+          }
+        } catch(e){}
+      })();
+    }
+  } catch(e){ console.error('devcard', e); }
+
   const b = S.status.batt, sy = S.status.sys, st = S.status;
   const cap = (S.health && S.health.capUah) || b.full_uah;
   const design = b.design_uah || S.health.design;
