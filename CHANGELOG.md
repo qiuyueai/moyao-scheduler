@@ -1,5 +1,42 @@
 # 更新日志
 
+## v1.7.0
+
+**压力测试（峰值 / 温度墙 / 降频点 / 降频曲线）+ 定位并解除系统限频**。
+
+### 新增
+- **`stress.sh`**：长时间满载测试
+  - 负载用 `yes`（纯 C 循环，比 shell `while :` 高得多）
+  - 每 2 秒采样：三簇频率、GPU 频率、CPU/SoC/GPU/电池温度、电压、电流、功率、当前 `scaling_max_freq`
+  - 输出 `data/stress/YYYYmmdd_HHMMSS.csv` 时间序列 + `latest.json` 分析结果
+  - 分析项：峰值频率/功率、冷态与稳态均值、降频幅度、降频起点、温度平台
+- **首次使用自动分析**：WebUI 首页引导卡片（apps scan → profile build → sched mode daily → sched auto on → profile learn）
+- `ctl.sh stress run|detach|stop|status|curve|progress`
+
+### 关键发现（真机定位）
+压测一开始测不出峰值（大核只有 1.3GHz），逐层排查后确认**三个叠加的限制源**：
+
+| # | 限制源 | 表现 | 处理 |
+|---|---|---|---|
+| 1 | **场景自动切换** | `sched tick` 每 20s 把档位切回 daily，policy7 被限到 1785600 | 测试期间 `sched auto off`，结束恢复 |
+| 2 | **thermal-cpufreq-7** | `cur_state=13/20`，内核把大核压在 1305600 | 临时写 `cur_state=0` |
+| 3 | **`mi_thermald` 守护** | 立刻把 cur_state 改回去 | 测试期间 `SIGSTOP` 挂起，结束 `SIGCONT` |
+
+解除后实测（888+）：
+```
+大核峰值 2995 MHz（硬件满血）   中核峰值 2419 MHz
+功率峰值 4.45 W                温度峰值 CPU 79.6℃ / SoC 78.6℃ / GPU 62.3℃
+冷态均值 2957 MHz / 4.12 W      稳态均值 2899 MHz / 2.86 W / 79.1℃
+40 秒内降频幅度 1.9%，温度平台 ~79℃
+```
+
+### 修复
+- `stress.sh` 采样在满载下被饿死（1s 间隔实际 6-7s）→ 改 2s 并在分析里标注实际样本数
+- `stress.sh` 的 `reset` 在杀 hypercool **之前**执行，恢复的又被覆盖 → 调整顺序并加写入校验
+- 温度单位：thermal 是**毫摄氏度**，之前误除以 10（7530℃ → 75.3℃）
+
+---
+
 ## v1.6.1
 
 **AI 调优打通（DeepSeek）+ 全功能测试 31 项全绿**。
