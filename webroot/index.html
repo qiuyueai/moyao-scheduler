@@ -72,7 +72,7 @@ main{padding:13px 12px 20px;max-width:780px;margin:0 auto}
 @keyframes fade{from{opacity:0;transform:translateY(6px) scale(.995)}to{opacity:1;transform:none}}
 
 /* —— 玻璃卡片 —— */
-.card{position:relative;padding:13px;margin-bottom:11px;border-radius:var(--r);
+.card{contain:content;position:relative;padding:13px;margin-bottom:11px;border-radius:var(--r);
   background:linear-gradient(158deg,rgba(255,255,255,calc(.08 + var(--glass-bright))) 0%,rgba(255,255,255,.025) 46%,rgba(255,255,255,.012) 100%);
   backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
   -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
@@ -1887,6 +1887,53 @@ function viewSched(){
           } }, '应用'))));
     });
 
+    // GPU
+    try {
+      const g = await ctlJson('sched gpu');
+      if (g && g.model){
+        const gAvail = (g.avail || '').split(' ').filter(x => x)
+          .map(x => String(Math.round(Number(x) / 1000000)));
+        const gSelMax = h('select', null, ...gAvail.map(m => {
+          const o = h('option', { value: m }, m + ' MHz');
+          if (Number(m) === g.max_mhz) o.selected = true;
+          return o;
+        }));
+        const gSelMin = h('select', null, ...gAvail.slice().reverse().map(m => {
+          const o = h('option', { value: m }, m + ' MHz');
+          if (Number(m) === g.min_mhz) o.selected = true;
+          return o;
+        }));
+        root.appendChild(card('GPU · ' + g.model, g.cur_mhz + ' MHz',
+          kv('当前频率', g.cur_mhz + ' MHz'),
+          kv('下限 / 上限', g.min_mhz + ' / ' + g.max_mhz + ' MHz'),
+          kv('调速器', g.governor || '--'),
+          kv('负载', (g.busy_pm || 0) + '%'),
+          h('div', { class:'grid g4', style:'margin-top:10px' },
+            ...['powersave','balance','performance','fast'].map(m2 => h('button', { class:'btn', onclick: async (e) => {
+              e.target.disabled = true;
+              try { const r = await ctlJson('sched gpu mode ' + m2); toast(r && r.ok ? ('GPU ' + m2 + '：' + r.min_mhz + '-' + r.max_mhz + 'MHz') : '失败'); }
+              catch(err){ toast('失败'); }
+              renderView('sched');
+            } }, m2 === 'powersave' ? '省电' : m2 === 'balance' ? '均衡' : m2 === 'performance' ? '性能' : '极速'))),
+          h('div', { class:'row', style:'gap:8px;margin-top:10px' },
+            h('div', { style:'flex:1' }, gSelMin),
+            h('button', { class:'btn', style:'flex:0 0 auto', onclick: async (e) => {
+              e.target.disabled = true;
+              try { const r = await ctlJson('sched gpu set min ' + gSelMin.value); toast(r && r.ok ? ('GPU 下限 ' + r.actual_mhz + 'MHz') : '失败'); }
+              catch(err){ toast('失败'); }
+              renderView('sched');
+            } }, '设下限')),
+          h('div', { class:'row', style:'gap:8px;margin-top:8px' },
+            h('div', { style:'flex:1' }, gSelMax),
+            h('button', { class:'btn', style:'flex:0 0 auto', onclick: async (e) => {
+              e.target.disabled = true;
+              try { const r = await ctlJson('sched gpu set max ' + gSelMax.value); toast(r && r.ok ? ('GPU 上限 ' + r.actual_mhz + 'MHz') : '失败'); }
+              catch(err){ toast('失败'); }
+              renderView('sched');
+            } }, '设上限'))));
+      }
+    } catch(e){}
+
     // 应用档位映射
     const maps = st.map || [];
     const mapCard = card('应用档位映射', maps.length + ' 条',
@@ -2039,6 +2086,63 @@ function viewApps(){
 
 /* ================= 视图：更多 ================= */
 function viewMore(){
+  setTimeout(async () => {
+    const box = $('#v-more');
+    if (!box || box.querySelector('[data-impression]')) return;
+    try {
+      const st = await ctlJson('profile status');
+      const pf = await ctlJson('profile show');
+      if (!st || !pf) return;
+      const u = (pf.usage && pf.usage.length) ? pf.usage[pf.usage.length - 1] : null;
+      const gg = (pf.usage || []).reduce((a, x) => {
+        a.pwr += x.pwr_avg_uw || 0; a.temp += x.temp_avg_c || 0; a.scr += x.screen_pct || 0; a.n++;
+        return a;
+      }, { pwr:0, temp:0, scr:0, n:0 });
+      const avg = gg.n ? { pwr: gg.pwr / gg.n, temp: gg.temp / gg.n, scr: gg.scr / gg.n } : null;
+      const card = h('div', { class:'card', 'data-impression':'1', style:'margin-bottom:10px' },
+        h('div', { class:'card-head' }, h('h3', null, '设备印象 · 使用学习'),
+          h('span', { class:'pill ' + (st.days >= 7 ? 'on' : '') },
+            st.days + '/' + st.target + ' 天')),
+        st.hw ? h('div', null,
+          kv('机型', (pf.hw.brand || '') + ' ' + (pf.hw.model || '')),
+          kv('SoC / 核心', pf.hw.soc + ' · ' + (pf.hw.cpu || '--')),
+          kv('内存', ((pf.hw.mem_kb || 0) / 1048576).toFixed(1) + ' GB'),
+          kv('GPU', (pf.hw.gpu || '--') + ' · ' + (pf.hw.gpu_levels || 0) + ' 档')) : null,
+        pf.batt ? kv('电池', (pf.batt.full_uah / 1000).toFixed(0) + ' / ' + (pf.batt.design_uah / 1000).toFixed(0)
+          + ' mAh · SOH ' + (pf.batt.soh_pm / 10).toFixed(1) + '% · ' + pf.batt.cycle + ' 循环') : null,
+        avg ? h('div', { style:'margin-top:8px' },
+          kv('日均功率', (avg.pwr / 1000).toFixed(0) + ' mW'),
+          kv('日均温度', avg.temp.toFixed(1) + ' °C'),
+          kv('亮屏占比', avg.scr.toFixed(1) + ' %')) : null,
+        h('div', { class:'bar', style:'margin-top:10px' },
+          h('i', { style:'width:' + Math.min(100, st.progress_pm) + '%' })),
+        h('div', { class:'hint' },
+          st.days === 0 ? '每天会自动采集一次使用画像；满 7 天后给出稳定的频率方案。'
+            : ('已学习 ' + st.days + ' 天（最后 ' + (st.last_day || '--') + '）。' +
+               (st.ai_ready ? 'AI 已就绪，可点击下方生成方案。' : '配置 API Key 后可让 AI 给出方案。'))),
+        h('div', { class:'grid g2', style:'margin-top:10px' },
+          h('button', { class:'btn', onclick: async (e) => {
+            e.target.disabled = true; e.target.textContent = '计算中…';
+            try {
+              const r = await ctlJson('profile propose');
+              toast(r && r.reason ? r.reason : '已生成');
+              const ap = await ctlJson('profile apply');
+              toast(ap && ap.ok ? ('已应用：CPU ' + ap.cpu_clusters + ' 簇 · GPU ' + ap.gpu_min_mhz + '-' + ap.gpu_max_mhz) : '应用失败');
+            } catch(err){ toast('失败'); }
+            renderView('more');
+          } }, '生成本地方案并应用'),
+          h('button', { class:'btn' + (st.ai_ready ? ' pri' : ''), onclick: async (e) => {
+            if (!st.ai_ready){ toast('先在终端配置 API Key：ctl.sh ai key <key>'); return; }
+            e.target.disabled = true; e.target.textContent = 'AI 分析中…';
+            try {
+              const r = await ctlJson('profile ai');
+              toast(r && r.ok ? ('AI：' + (r.reason || '完成')) : ('AI 失败：' + (r && r.err || '')));
+            } catch(err){ toast('失败'); }
+            renderView('more');
+          } }, 'AI 生成方案')));
+      box.insertBefore(card, box.firstChild);
+    } catch(e){}
+  }, 300);
   const root = $('#v-more'); root.innerHTML = '';
   root.appendChild(glassCard());
   root.appendChild(connCard());
@@ -2219,7 +2323,14 @@ function viewMore(){
 /* ================= 路由与初始化 ================= */
 const VIEWS = { home: viewHome, chart: viewChart, batt: viewBatt, chip: viewChip, sched: viewSched, apps: viewApps, more: viewMore };
 
+let _rafPending = false;
 function renderView(name){
+  // 合并同一帧内的多次渲染请求
+  if (_rafPending) { S.view = name; return; }
+  _rafPending = true;
+  requestAnimationFrame(() => { _rafPending = false; _renderViewNow(S.view); });
+}
+function _renderViewNow(name){
   S.view = name;
   $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + name));
@@ -2316,11 +2427,22 @@ async function boot(){
   if (S.channel === 'http'){
     try { await refreshStatus(); await refreshHeavy(); } catch(e){ S.lastErr = e && e.message; }
     renderView('home');
+    // 流畅度：只在关键数值变化时才重绘，避免每 5s 重建 DOM 造成卡顿
+    let _lastSig = '';
+    const _sig = () => {
+      const b = S.status && S.status.batt;
+      if (!b) return '';
+      return [b.soc, Math.round((b.pwr_uw || 0) / 20000), Math.round((b.temp_dc || 0) / 10)].join('|');
+    };
     setInterval(async () => {
-      if (document.hidden || S.channel !== 'http') return;
+      if (document.hidden || S.channel !== 'http' || window._scrolling) return;
       try {
         await refreshStatus();
-        if (S.view === 'home' || S.view === 'more') renderView(S.view);
+        const sig = _sig();
+        if (sig !== _lastSig){
+          _lastSig = sig;
+          if (S.view === 'home') renderView('home');
+        }
       } catch(e){}
     }, 5000);
     setInterval(async () => {
