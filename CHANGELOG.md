@@ -1,5 +1,34 @@
 # 更新日志
 
+## v1.8.0
+
+**夜间 AI 自动调试 + 温控/云控总开关 + 设备参数卡 + 机型库修正**。
+
+### 新增
+- **`autotune.sh` 夜间 AI 自动调试**
+  - 触发条件：22:00–06:00 + 充电中 + 电量 ≥60% + 当晚未跑过
+  - 流程：采集当天画像 → 本地算法建议 → 有 API Key 时叠加 AI 建议 → **温和应用**
+  - **温和限制**：单簇变化 ≤5%、小核永不降、GPU 限制在 315–840MHz、结果写证据链
+  - `ctl.sh autotune enable|disable|status|run|tick`，守护每 5 分钟检查一次
+- **`thermal.sh` 温控总开关**（root 权限）
+  - `thermal status`：列出所有 cooling_device 的 cur/max
+  - `thermal off`：写 `cur_state=0` + `SIGSTOP` 挂起 `mi_thermald` / `thermal-service.qti`
+  - `thermal on`：恢复原 cur_state + `SIGCONT`
+  - 关闭后大核可解锁到 2995200（实测）
+- **`autotune suggest-freeze`**：AI 给出可冻结应用建议（**只建议不执行**，用户在应用页自己勾选）
+- **首页设备参数卡**：机型 / SoC / Android / 内存 / GPU / 电池能量 / CPU 拓扑
+- **机型库**：补 2106118C = **小米 MIX 4**（此前误标为小米 11）
+
+### 修复
+- `ctl.sh` 缺 `thermal` / `autotune` 转发
+- `sched.sh` 增加 `custom <p0> <p4> <p7>` 自定义百分比档位（供 autotune 温和调控使用）
+- `ai.sh` 增加 `analyze-freeze` 子命令
+
+### 已测试机型
+- 小米 MIX 4（骁龙 888+ / Android 17），全功能验证通过
+
+---
+
 ## v1.7.0
 
 **压力测试（峰值 / 温度墙 / 降频点 / 降频曲线）+ 定位并解除系统限频**。
