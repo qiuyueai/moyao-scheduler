@@ -15,7 +15,7 @@
 """
 import argparse, os, sys, zipfile, stat, time
 
-EXCLUDE_DIRS = {'.git', '.github', 'dist', 'tools', 'native', '_work', '__pycache__', 'node_modules', 'scratch'}
+EXCLUDE_DIRS = {'.git', '.github', 'dist', 'tools', 'native', '_work', '__pycache__', 'node_modules', 'scratch', 'apk', 'native'}
 EXCLUDE_DIRS_SRC = {'.git', 'dist', '_work', '__pycache__', 'node_modules', 'scratch'}
 EXCLUDE_FILES = {'.DS_Store', 'Thumbs.db'}
 # 运 行期生成物：任何情况下都不进包
