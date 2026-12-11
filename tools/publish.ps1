@@ -15,7 +15,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$User = '',
+    [string]$User = 'qiuyueai',
     [string]$Repo = 'moyao-scheduler',
     [string]$Token = '',
     [switch]$Private,
