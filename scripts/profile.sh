@@ -30,6 +30,12 @@ list_logs() {
     ls -1 "$DATA"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].log 2>/dev/null | sort
 }
 
+ai_ready() {
+    [ -s "$MY_DATA/ai.key" ] && return 0
+    [ -s "$MY_DATA/ai.conf" ] && grep -q '^api_key=.' "$MY_DATA/ai.conf" 2>/dev/null && return 0
+    return 1
+}
+
 # ---------------- 硬件画像 ----------------
 hw_json() {
     _model=$(getprop ro.product.model 2>/dev/null)
@@ -168,7 +174,7 @@ cmd_status() {
     [ "$_n" -gt 0 ] && _pct=$((_n * 100 / 7))
     [ "$_pct" -gt 100 ] && _pct=100
     _ai=false
-    [ -f "$MY_DATA/ai.conf" ] && grep -q '^api_key=.' "$MY_DATA/ai.conf" 2>/dev/null && _ai=true
+    ai_ready && _ai=true
     printf '{"ok":true,"days":%s,"target":7,"progress_pm":%s,"last_day":"%s","ai_ready":%s}\n' \
         "$_n" "$_pct" "$_last" "$_ai"
 }
@@ -276,7 +282,7 @@ cmd_propose() {
 # ---------------- AI 建议 ----------------
 cmd_ai() {
     [ -f "$PROP_FILE" ] || cmd_propose >/dev/null
-    if [ ! -f "$MY_DATA/ai.conf" ] || ! grep -q '^api_key=.' "$MY_DATA/ai.conf" 2>/dev/null; then
+    if ! ai_ready; then
         echo '{"ok":false,"err":"no_api_key","hint":"先执行 ctl.sh ai key <你的key>"}'
         return 1
     fi
