@@ -1,5 +1,35 @@
 # 更新日志
 
+## v1.9.0
+
+**AI 厂商预选 + 模型拉取开关 + 压力测试自选时长**。
+
+### 新增
+- **AI 厂商预选**（`ctl.sh ai vendor list|set <id>`），内置 8 家：
+  | id | 厂商 | 预设模型 |
+  |---|---|---|
+  | `deepseek` | DeepSeek | deepseek-chat, deepseek-reasoner |
+  | `openai` | OpenAI | gpt-4o-mini, gpt-4o, gpt-4.1-mini |
+  | `zhipu` | 智谱 GLM | glm-4-flash, glm-4-plus, glm-4-air |
+  | `qwen` | 通义千问 | qwen-turbo, qwen-plus, qwen-max |
+  | `moonshot` | 月之暗面 | moonshot-v1-8k, moonshot-v1-32k |
+  | `siliconflow` | 硅基流动 | Qwen/Qwen2.5-7B-Instruct |
+  | `ollama` | 本地 Ollama | qwen2.5:7b |
+  | `custom` | 自定义 | — |
+- **模型拉取开关**（`ctl.sh ai fetch-models on|off`）
+  - **关闭**：只用厂商预设模型，不请求 `/v1/models`（省流量、适配本地 Ollama）
+  - **开启**：`ctl.sh ai models --refresh` 从厂商拉取可用模型列表
+  - 实测 DeepSeek 返回 `["deepseek-flash","deepseek-v4-pro"]`
+- **压力测试自选时长**：WebUI 调度页新增 3 / 5 / 8 / 10 / 15 分钟按钮
+  - 命令行同样支持：`ctl.sh stress detach 5m 8`（也接受 `180`、`0.5h`）
+- **WebUI「更多」页新增 AI 设置卡**：厂商下拉 + 模型下拉 + 拉取开关 + Key 设置
+
+### 说明
+- 切换厂商会同时改写 `AI_ENDPOINT` 与该厂商首个预设模型
+- 模型拉取失败时自动回落到预设列表，不会中断 AI 分析
+
+---
+
 ## v1.8.0
 
 **夜间 AI 自动调试 + 温控/云控总开关 + 设备参数卡 + 机型库修正**。
