@@ -1,0 +1,32 @@
+# 构建产物
+dist/
+*.zip
+*.tar
+
+# 本地调试
+_work/
+scratch/
+*.log
+*.tmp
+*.bak
+
+# 运行期生成物（由守护写入模块目录，不进仓库）
+webroot/dashboard.json
+webroot/dashboard.js
+webroot/index.tpl.html
+webroot/dashboard.json.tmp
+webroot/dashboard.js.tmp
+webroot/index.html.tmp
+
+# 编辑器/系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+node_modules/
+
+# 设备调试遗留
+*.pid
+.lock_*
