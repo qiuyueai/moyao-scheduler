@@ -1,5 +1,24 @@
 # 更新日志
 
+## v1.6.1
+
+**AI 调优打通（DeepSeek）+ 全功能测试 31 项全绿**。
+
+### 修复
+- `ai.sh key` 参数解析错误：`case "$2"` 应为 `$1`，导致 `ctl.sh ai key <key>` 一直返回 usage
+- `cmd_ask_profile` 调 `http_post` 参数签名不符（实际签名是 `url, bodyfile, outfile`），改为复用 `json_body()` + `AI_ENDPOINT`
+- `profile.sh` 判断 AI 就绪时查的是 `ai.conf`，而 key 实际存在 `ai.key`，导致配好 key 仍报 `no_api_key`
+- `check.py` 对含引号的 sed 表达式误报「引号未闭合」（设备侧 `sh -n` 通过，属误报）
+
+### 验证
+- 真实调用 `https://api.deepseek.com/v1/chat/completions`（model: `deepseek-chat`）成功
+- AI 返回建议：`{"policy0_pct":100,"policy4_pct":53,"policy7_pct":55,"gpu_min_mhz":315,"gpu_max_mhz":676,"reason":"日均功率低、温度温和，GPU 上限降至 676MHz 进一步省电且不影响日常"}`
+- 全功能测试：**PASS 31 / WARN 0 / FAIL 0**
+  （基础接口 7、调度 4、应用 4、印象与 AI 5、基准 1、证据链 1、数据准确性 2、SoC 识别 1、CGI 4、守护与采样 2）
+- 数据准确性实测：标称能量 **17.81Wh**、电芯 **2**、SoC **888+**、采样持续增长
+
+---
+
 ## v1.6.0
 
 **修复 WebUI 全站点击失灵 + SoC 识别库 + 基准测试**。
