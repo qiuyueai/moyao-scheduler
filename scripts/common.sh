@@ -353,9 +353,71 @@ soc_family() {
         sm8550-*|sm8550p-*)       echo "8G2";;
         sm8475-*)                 echo "8+Gen1";;
         sm8450-*)                 echo "8Gen1";;
-        sm8350-*|lahaina)         echo "888";;
+        sm8350-*|lahaina)
+            # SM8350 = 888（X1 2.84GHz），SM8350-AC = 888+（X1 2.995GHz）
+            _top=0
+            for _d in /sys/devices/system/cpu/cpufreq/policy*; do
+                [ -r "$_d/cpuinfo_max_freq" ] || continue
+                read -r _f < "$_d/cpuinfo_max_freq" 2>/dev/null
+                _f=$(numz "$_f")
+                [ "$_f" -gt "$_top" ] && _top=$_f
+            done
+            if [ "$_top" -ge 2900000 ]; then echo "888+"; else echo "888"; fi
+            ;;
         sm8250-*|kona)            echo "865";;
         sm8150-*)                 echo "855";;
         *)                        echo "snapdragon-generic";;
     esac
 }
+
+# ---------------- 机型识别库 ----------------
+device_name() {
+    _m=$(getprop ro.product.model 2>/dev/null)
+    _b=$(getprop ro.product.brand 2>/dev/null)
+    case "$_m" in
+        # 小米 / 红米
+        2106118C|M2011K2C|M2012K11I|2107119DC) echo "小米 11" ;;
+        M2012K11AC) echo "Redmi K40" ;;
+        M2102J20SG) echo "Redmi K40 游戏增强版" ;;
+        2201123C|2201122C) echo "小米 12" ;;
+        2211133C) echo "小米 13" ;;
+        23127PN0CC) echo "小米 14" ;;
+        24129PN74C) echo "小米 15" ;;
+        M2101K9C) echo "小米 11 青春版" ;;
+        M2010J19CG|M2010J19SC) echo "Redmi Note 9" ;;
+        M2101K7AG|M2101K7BI) echo "Redmi Note 10" ;;
+        22081212C) echo "Redmi K50 Ultra" ;;
+        23013RK75C) echo "Redmi K60" ;;
+        23117RK66C) echo "Redmi K70" ;;
+        # 一加 / OPPO / realme
+        NE2210|NE2211|NE2213) echo "一加 10 Pro" ;;
+        PHB110|PJD110|PJZ110) echo "一加 11/12" ;;
+        CPH2423|PGBM10) echo "OPPO Find X5" ;;
+        RMX3310*|RMX3311*) echo "realme GT2" ;;
+        # vivo / iQOO
+        V2134A|V2135A) echo "vivo X70" ;;
+        V2185A|V2202A) echo "vivo X80" ;;
+        V2302A|V2309A) echo "vivo X90" ;;
+        # 华为 / 荣耀
+        ELS-AN00|ELS-NX9) echo "华为 P40 Pro" ;;
+        NOH-AN00|NOH-NX9) echo "华为 Mate 40 Pro" ;;
+        # 其它
+        *) echo "$_b $_m" ;;
+    esac
+}
+
+# 机型常用参数（充电功率/屏幕/电池标称能量），未知机型给通用值
+device_spec() {
+    case "$(getprop ro.product.model 2>/dev/null)" in
+        2106118C|M2011K2C|M2012K11I|2107119DC)
+            echo '{"screen":"3200x1440","refresh":"120","batt_mah":4600,"energy_wh":17.4,"charge_w":"55","release":"2020-12"}' ;;
+        M2012K11AC|M2102J20SG)
+            echo '{"screen":"2400x1080","refresh":"120","batt_mah":4520,"energy_wh":17.4,"charge_w":"33","release":"2021-03"}' ;;
+        2211133C)
+            echo '{"screen":"2400x1080","refresh":"120","batt_mah":4500,"energy_wh":17.4,"charge_w":"67","release":"2022-12"}' ;;
+        23127PN0CC)
+            echo '{"screen":"2670x1200","refresh":"120","batt_mah":4610,"energy_wh":17.8,"charge_w":"90","release":"2023-10"}' ;;
+        *)  echo '{"screen":"--","refresh":"--","batt_mah":0,"energy_wh":0,"charge_w":"--","release":"--"}' ;;
+    esac
+}
+
