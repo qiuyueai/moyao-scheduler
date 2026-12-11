@@ -417,6 +417,8 @@ case "$1" in
     profile) shift; sh "$MODDIR/profile.sh" "$@" ;;
     bench)   shift; sh "$MODDIR/bench.sh" "$@" ;;
     stress)  shift; sh "$MODDIR/stress.sh" "$@" ;;
+    autotune) shift; sh "$MODDIR/autotune.sh" "$@" ;;
+    thermal) shift; sh "$MODDIR/thermal.sh" "$@" ;;
     config)
         shift
         case "$1" in
