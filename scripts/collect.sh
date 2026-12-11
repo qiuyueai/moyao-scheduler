@@ -128,7 +128,19 @@ do_sample() {
         _dcq=$((_dcq + (-_curr) * _dt / 3600))
     fi
 
+    # 熄屏基线：用最近熄屏样本的 P10 估计（比固定 0 更真实）
     _base=$(state_get baseline_uw); [ -z "$_base" ] && _base=0
+    if [ "$_screenv" = "0" ] && [ "$_pwrv" -gt 0 ] 2>/dev/null; then
+        printf '%s\n' "$_pwrv" >> "$MY_DATA/.idle_samples" 2>/dev/null
+        _ic=$(wc -l < "$MY_DATA/.idle_samples" 2>/dev/null | tr -d ' ')
+        if [ "${_ic:-0}" -ge 30 ]; then
+            _base=$(sort -n "$MY_DATA/.idle_samples" 2>/dev/null | awk -v n="$_ic" 'NR==int(n*0.1)+1{print; exit}')
+            [ -z "$_base" ] && _base=0
+            state_set baseline_uw "$_base"
+            tail -n 60 "$MY_DATA/.idle_samples" > "$MY_DATA/.idle_samples.tmp" 2>/dev/null
+            mv -f "$MY_DATA/.idle_samples.tmp" "$MY_DATA/.idle_samples" 2>/dev/null
+        fi
+    fi
 
     # 一次性修正：历史版本可能写入负的放电能量
     if [ "$(state_get dchg_fix_v2)" != "1" ]; then
@@ -250,6 +262,41 @@ cmd_daemon() {
         _t0=$(now_ts)
         do_sample >/dev/null 2>&1
         _prev_samples_now=$((_prev_samples_now + 1))
+        # 日志滚动：只保留最近 30 天
+        if [ $(( _prev_samples_now % 60 )) -eq 0 ]; then
+            _cut=$(date -d "-30 days" +%Y%m%d 2>/dev/null)
+            if [ -n "$_cut" ]; then
+                for _old in "$MY_DATA/data"/[0-9]*.log; do
+                    [ -f "$_old" ] || continue
+                    _od=$(basename "$_old" .log)
+                    if [ "$_od" -lt "$_cut" ] 2>/dev/null; then rm -f "$_old"; fi
+                done
+            fi
+        fi
+        # 规则引擎：每 12 次采样（约 2 分钟）评估一次
+        if [ $(( _prev_samples_now % 12 )) -eq 0 ] && [ -f "$MODDIR/rules.sh" ]; then
+            ( sh "$MODDIR/rules.sh" tick >/dev/null 2>&1 ) &
+        fi
+        # 充电策略：每 15 次采样（约 2.5 分钟）套用一次（仅充电时生效）
+        if [ $(( _prev_samples_now % 15 )) -eq 0 ] && [ -f "$MODDIR/charge.sh" ]; then
+            ( sh "$MODDIR/charge.sh" apply >/dev/null 2>&1 ) &
+        fi
+        # 前台应用采样：每 3 次（约 30s）记录一次，供功率图叠加"应用占用"
+        if [ $(( _prev_samples_now % 3 )) -eq 0 ]; then
+            ( _f=$(dumpsys activity activities 2>/dev/null | grep -m1 'ResumedActivity' | sed 's/.*u0 //;s/ .*//')
+              _fp=${_f%%/*}
+              [ -n "$_fp" ] && printf '%s|%s\n' "$(now_ts)" "$_fp" >> "$MY_DATA/fg.log" 2>/dev/null
+              _fl=$(wc -l < "$MY_DATA/fg.log" 2>/dev/null | tr -d ' ')
+              if [ "${_fl:-0}" -gt 3000 ]; then
+                  tail -n 1500 "$MY_DATA/fg.log" > "$MY_DATA/fg.log.tmp" 2>/dev/null
+                  mv -f "$MY_DATA/fg.log.tmp" "$MY_DATA/fg.log" 2>/dev/null
+              fi
+            ) &
+        fi
+        # 接管模式：每 30 次采样维护一次限频解除
+        if [ $(( _prev_samples_now % 30 )) -eq 0 ] && [ -f "$MODDIR/thermal.sh" ]; then
+            ( sh "$MODDIR/thermal.sh" takeover maintain >/dev/null 2>&1 ) &
+        fi
         # 夜间 AI 自动调试：每 30 次采样（约 5 分钟）检查一次条件
         if [ $(( _prev_samples_now % 30 )) -eq 0 ] && [ -f "$MODDIR/autotune.sh" ]; then
             ( sh "$MODDIR/autotune.sh" tick >/dev/null 2>&1 ) &
