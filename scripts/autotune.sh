@@ -90,9 +90,11 @@ apply_gentle() {  # $1=p0 $2=p4 $3=p7 $4=gpu_min $5=gpu_max
     for d in /sys/devices/system/cpu/cpufreq/policy*; do
         [ -d "$d" ] || continue
         _i=$((_i + 1))
-        case "$_i" in 1) _p=$_n4 ;; *) _p=$_n7 ;; esac
+        # 第 1 簇（小核）固定 100%，永不降；第 2 簇中核；其余大核。
+        # 之前这里有两层 case 叠加，第一层被第二层覆盖，导致小核被写成中核百分比
+        # （_n4），实际违反了"小核永不降"的设计约束。
         case "$_i" in
-            1) _p=$_n4 ;;
+            1) _p=100 ;;
             2) _p=$_n4 ;;
             *) _p=$_n7 ;;
         esac
@@ -111,8 +113,34 @@ apply_gentle() {  # $1=p0 $2=p4 $3=p7 $4=gpu_min $5=gpu_max
         sh "$MODDIR/sched.sh" gpu set max "$_gmax" >/dev/null 2>&1
     fi
 
-    printf '{"applied":%s,"pct":{"policy0":100,"policy4":%s,"policy7":%s},"from":{"policy4":%s,"policy7":%s},"step":%s,"gpu":[%s,%s]}' \
-        "$_ok" "$_n4" "$_n7" "$_c4" "$_c7" "$_step" "${_gmin:-0}" "${_gmax:-0}"
+    # JANK_GUARD：采样一次掉帧率，>5% 则回退 5%（负反馈闭环）
+    _jk=$(sh "$MODDIR/jank.sh" sample 2>/dev/null)
+    _jpct=$(printf '%s' "$_jk" | sed -n 's/.*"jank_pct":\([0-9.]*\).*/\1/p')
+    _jact=""
+    if [ -n "$_jpct" ]; then
+        _jint=$(printf '%s' "$_jpct" | cut -d. -f1)
+        if [ "${_jint:-0}" -gt 5 ] 2>/dev/null; then
+            _bk4=$((_n4 + _step)); [ "$_bk4" -gt 100 ] && _bk4=100
+            _bk7=$((_n7 + _step)); [ "$_bk7" -gt 100 ] && _bk7=100
+            _i2=0
+            for d in /sys/devices/system/cpu/cpufreq/policy*; do
+                [ -d "$d" ] || continue
+                _i2=$((_i2 + 1))
+                case "$_i2" in 1) _p=$_bk4 ;; 2) _p=$_bk4 ;; *) _p=$_bk7 ;; esac
+                _hw=$(numz "$(cat "$d/cpuinfo_max_freq" 2>/dev/null)")
+                [ "$_hw" -le 0 ] && continue
+                sh "$MODDIR/sched.sh" set "$(basename "$d")" "$(( _hw * _p / 100 ))" >/dev/null 2>&1
+            done
+            _n4=$_bk4; _n7=$_bk7
+            _jact="rollback"
+            sh "$MODDIR/evidence.sh" append jank_rollback "pct=$_jpct -> $(_n4)/$(_n7)" >/dev/null 2>&1
+        else
+            _jact="ok"
+        fi
+    fi
+
+    printf '{"applied":%s,"pct":{"policy0":100,"policy4":%s,"policy7":%s},"from":{"policy4":%s,"policy7":%s},"step":%s,"gpu":[%s,%s],"jank_pct":"%s","jank_action":"%s"}' \
+        "$_ok" "$_n4" "$_n7" "$_c4" "$_c7" "$_step" "${_gmin:-0}" "${_gmax:-0}" "${_jpct:-}" "${_jact}"
 }
 
 cmd_run() {
