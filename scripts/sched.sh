@@ -27,6 +27,7 @@ soc_name() { soc_family; }
 pct_of_mode() {
     case "$1" in
         daily) echo "100 58 60" ;;
+        reading) echo "70 45 40" ;;
         game)  echo "100 87 81" ;;
         turbo) echo "100 100 100" ;;
         *)     echo "100 58 60" ;;
@@ -36,6 +37,7 @@ pct_of_mode() {
 mode_cn() {
     case "$1" in
         daily) echo "日常省电" ;;
+        reading) echo "阅读省电" ;;
         game)  echo "游戏性能" ;;
         turbo) echo "火力全开" ;;
         default) echo "系统默认" ;;
@@ -141,7 +143,7 @@ cmd_presets() {
 # ---------------- 应用档位 ----------------
 apply_mode() {
     _m=$1
-    case "$_m" in daily|game|turbo|default) ;; *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;; esac
+    case "$_m" in daily|game|turbo|reading|default) ;; *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;; esac
     if [ "$_m" = "default" ]; then
         _n=0
         for d in /sys/devices/system/cpu/cpufreq/policy*; do
@@ -157,6 +159,7 @@ apply_mode() {
         printf 'mode=default\nauto=%s\napplied_ts=%s\nok=%s\nfail=0\n' "$_a" "$(now_ts)" "$_n" > "$SCHED_STATE"
         chmod 0644 "$SCHED_STATE" 2>/dev/null
         sh "$MODDIR/evidence.sh" append sched_mode "mode=default ok=$_n" >/dev/null 2>&1
+    takeover_sync "$_m"
         printf '{"ok":true,"mode":"default","mode_cn":"系统默认","applied":%s,"failed":0,"targets":{}}\n' "$_n"
         return 0
     fi
@@ -226,7 +229,7 @@ EOF
 cmd_map() {
     _p=$1; _m=$2
     [ -z "$_p" ] || [ -z "$_m" ] && { echo '{"ok":false,"err":"usage"}'; return 1; }
-    case "$_m" in daily|game|turbo) ;; *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;; esac
+    case "$_m" in daily|game|turbo|reading) ;; *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;; esac
     grep -v "^$_p=" "$MAP_FILE" > "$MAP_FILE.tmp" 2>/dev/null
     printf '%s=%s\n' "$_p" "$_m" >> "$MAP_FILE.tmp"
     mv -f "$MAP_FILE.tmp" "$MAP_FILE" 2>/dev/null
@@ -263,6 +266,7 @@ cmd_tick() {
     if [ -z "$_target" ]; then
         case "$_fg" in
             *tmgp*|*mihoyo*|*Phigros*|*netease.dwrg*|*.games.*|*supercell*|*riot*|*taptap*) _target=game ;;
+            *music*|*kindle*|*reader*|*book*|*news*) _target=reading ;;
             *) _target=daily ;;
         esac
     fi
@@ -399,6 +403,124 @@ cmd_custom() {  # $1=p0 $2=p4 $3=p7  写入自定义百分比
     printf '{"ok":true,"mode":"custom","pct":[%s,%s,%s],"applied":%s}\n' "$_c0" "$_c4" "$_c7" "$_ok"
 }
 
+cmd_reading() {
+    # 阅读档：小核 70%、中核 45%、大核 40%（熄屏/听歌/看小说够用）
+    _ok=0; _i=0
+    for d in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$d" ] || continue
+        _i=$((_i + 1))
+        case "$_i" in 1) _p=70 ;; 2) _p=45 ;; *) _p=40 ;; esac
+        _hw=$(numz "$(cat "$d/cpuinfo_max_freq" 2>/dev/null)")
+        [ "$_hw" -le 0 ] && continue
+        _t=$(( _hw * _p / 100 ))
+        _v=$(sh "$MODDIR/sched.sh" set "$(basename "$d")" "$_t" 2>/dev/null)
+        case "$_v" in *'"ok":true'*) _ok=$((_ok + 1)) ;; esac
+    done
+    _a=$(current_auto); [ -z "$_a" ] && _a=off
+    printf 'mode=reading\nauto=%s\npct=70/45/40\napplied_ts=%s\n' "$_a" "$(now_ts)" > "$SCHED_STATE"
+    sh "$MODDIR/evidence.sh" append sched_mode "mode=reading ok=$_ok" >/dev/null 2>&1
+    printf '{"ok":true,"mode":"reading","mode_cn":"阅读省电","applied":%s}\n' "$_ok"
+    takeover_sync reading
+}
+
+# ---------------- 强行接管调度 ----------------
+# 开启后：模块会在每次采样周期检查各簇 scaling_max_freq，
+# 一旦被温控/第三方模块改写，就按当前档位目标重写回去。
+# 同时可选解除 thermal 限频器（由 thermal.sh takeover 负责）。
+TAKEOVER_FILE=$MY_DATA/takeover.conf
+
+# 切档后同步接管记录里的 mode，否则 maintain 会一直维持旧档位
+takeover_sync() {  # $1 = 新模式
+    [ -f "$MY_DATA/takeover.conf" ] || return 0
+    [ -z "$1" ] && return 0
+    _cur=$(sed -n 's/^mode=//p' "$MY_DATA/takeover.conf" 2>/dev/null | tail -1)
+    [ "$_cur" = "$1" ] && return 0
+    sed -i "s/^mode=.*/mode=$1/" "$MY_DATA/takeover.conf" 2>/dev/null \
+        || printf 'enabled=1\nmode=%s\nsince=%s\nfixed=0\n' "$1" "$(now_ts)" > "$MY_DATA/takeover.conf"
+    return 0
+}
+
+cmd_takeover() {
+    case "$1" in
+        on)
+            _mode=$(sed -n 's/^mode=//p' "$SCHED_STATE" 2>/dev/null | tail -1)
+            [ -z "$_mode" ] && _mode=daily
+            printf 'enabled=1\nmode=%s\nsince=%s\nfixed=0\n' \
+                "$_mode" "$(now_ts)" > "$TAKEOVER_FILE"
+            chmod 0644 "$TAKEOVER_FILE" 2>/dev/null
+            # 同步开启温控解除（否则写着也被压）
+            sh "$MODDIR/thermal.sh" takeover on >/dev/null 2>&1
+            sh "$MODDIR/evidence.sh" append takeover_on "mode=$_mode" >/dev/null 2>&1
+            printf '{"ok":true,"takeover":true,"mode":"%s"}\n' "$_mode"
+            ;;
+        off)
+            rm -f "$TAKEOVER_FILE" 2>/dev/null
+            sh "$MODDIR/thermal.sh" takeover off >/dev/null 2>&1
+            sh "$MODDIR/evidence.sh" append takeover_off "" >/dev/null 2>&1
+            echo '{"ok":true,"takeover":false}'
+            ;;
+        status)
+            if [ -f "$TAKEOVER_FILE" ]; then
+                _m=$(sed -n 's/^mode=//p' "$TAKEOVER_FILE" 2>/dev/null | tail -1)
+                _s=$(sed -n 's/^since=//p' "$TAKEOVER_FILE" 2>/dev/null | tail -1)
+                _f=$(sed -n 's/^fixed=//p' "$TAKEOVER_FILE" 2>/dev/null | tail -1)
+                printf '{"ok":true,"takeover":true,"mode":"%s","since":%s,"fixed":%s}\n' \
+                    "${_m:-daily}" "${_s:-0}" "${_f:-0}"
+            else
+                echo '{"ok":true,"takeover":false}'
+            fi
+            ;;
+        maintain)
+            # 守护周期调用：把被改写的频率上限改回来
+            [ -f "$TAKEOVER_FILE" ] || { echo '{"ok":true,"maintain":false}'; return 0; }
+            _mode=$(sed -n 's/^mode=//p' "$TAKEOVER_FILE" 2>/dev/null | tail -1)
+            [ -z "$_mode" ] && _mode=daily
+            set -- $(pct_of_mode "$_mode")
+            _p1=$1; _p2=$2; _p3=$3
+            _fixed=0; _i=0; _detail=""
+            for d in /sys/devices/system/cpu/cpufreq/policy*; do
+                [ -d "$d" ] || continue
+                _i=$((_i + 1))
+                case "$_i" in
+                    1) _p=$_p1 ;;
+                    2) _p=$_p2 ;;
+                    *) _p=$_p3 ;;
+                esac
+                _hw=$(numz "$(cat "$d/cpuinfo_max_freq" 2>/dev/null)")
+                [ "$_hw" -le 0 ] && continue
+                _want=$(clamp_to_avail "$d" "$(( _hw * _p / 100 ))")
+                [ "$_want" -le 0 ] && continue
+                _cur=$(numz "$(cat "$d/scaling_max_freq" 2>/dev/null)")
+                # 与目标偏差超过 2% 就重写
+                _bad=$(awk -v c="$_cur" -v w="$_want" 'BEGIN{
+                    if (w <= 0) { print 0; exit }
+                    d = c - w; if (d < 0) d = -d
+                    print (d > w * 0.02) ? 1 : 0
+                }')
+                if [ "$_bad" = "1" ]; then
+                    chmod 0644 "$d/scaling_max_freq" 2>/dev/null
+                    printf '%s' "$_want" > "$d/scaling_max_freq" 2>/dev/null
+                    _now=$(numz "$(cat "$d/scaling_max_freq" 2>/dev/null)")
+                    _fixed=$((_fixed + 1))
+                    _detail="$_detail $(basename "$d"):${_cur}->${_now}"
+                fi
+            done
+            if [ "$_fixed" -gt 0 ]; then
+                _prev=$(sed -n 's/^fixed=//p' "$TAKEOVER_FILE" 2>/dev/null | tail -1)
+                _tot=$(( ${_prev:-0} + _fixed ))
+                sed -i "s/^fixed=.*/fixed=$_tot/" "$TAKEOVER_FILE" 2>/dev/null \
+                    || printf 'enabled=1\nmode=%s\nsince=%s\nfixed=%s\n' \
+                        "$_mode" "$(now_ts)" "$_tot" > "$TAKEOVER_FILE"
+                sh "$MODDIR/evidence.sh" append takeover_fix "n=$_fixed$_detail" >/dev/null 2>&1
+            fi
+            printf '{"ok":true,"maintain":true,"mode":"%s","fixed":%s}\n' "$_mode" "$_fixed"
+            ;;
+        *)
+            cmd_takeover status
+            ;;
+    esac
+}
+
 cmd_reset() {
     _n=0
     for d in /sys/devices/system/cpu/cpufreq/policy*; do
@@ -435,7 +557,9 @@ case "$1" in
     set)      shift; cmd_set "$1" "$2" ;;
     gov)      shift; cmd_gov "$1" "$2" ;;
     gpu)      shift; cmd_gpu "$@" ;;
+    takeover) shift; cmd_takeover "$1" ;;
     reset)    cmd_reset ;;
     custom)   shift; cmd_custom "$1" "$2" "$3" ;;
-    *)        cmd_status ;;
+    reading)  cmd_reading ;;
+        *)        cmd_status ;;
 esac
