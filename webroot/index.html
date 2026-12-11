@@ -2417,6 +2417,40 @@ function startStaticRefresh(){
 }
 
 async function boot(){
+  // ---- 强制绑定底部导航（原绑定代码在历史改动中丢失，这里保证可用）----
+  try {
+    document.querySelectorAll('nav button[data-view]').forEach(function(b){
+      if (b.__moyaoBound) return;
+      b.__moyaoBound = true;
+      b.addEventListener('click', function(ev){
+        ev.preventDefault();
+        try { renderView(b.dataset.view); } catch(e){ console.error(e); }
+      });
+      // 兜底：某些 WebView 对 click 不敏感，补 touch
+      b.addEventListener('touchend', function(ev){
+        try { renderView(b.dataset.view); } catch(e){}
+      }, { passive: true });
+    });
+  } catch(e){ console.error('nav bind fail', e); }
+  // hdSub refresh soc：用 sched status 的真实 SoC 刷新顶栏
+  setTimeout(async function(){
+    try {
+      const sc = await ctlJson('sched status');
+      if (sc && sc.soc){
+        S.socName = sc.soc;
+        const sub = $('#hdSub');
+        if (sub){
+          const parts = (sub.textContent || '').split('·').map(function(s){ return s.trim(); });
+          // 结构：型号 · SoC · 通道 · 时间
+          if (parts.length >= 2 && parts[1] !== sc.soc){
+            parts[1] = sc.soc;
+            sub.textContent = parts.join(' · ');
+          }
+        }
+      }
+    } catch(e){}
+  }, 1200);
+
   try { applyGlass(loadGlass()); } catch(e){}
 
   // 极简启动：HTTP 同源 → 否则静态快照 → 否则显示错误与出口按钮
