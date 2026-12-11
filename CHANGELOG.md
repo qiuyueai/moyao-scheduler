@@ -1,5 +1,35 @@
 # 更新日志
 
+## v1.6.0
+
+**修复 WebUI 全站点击失灵 + SoC 识别库 + 基准测试**。
+
+### 修复（关键）
+- **所有页面点击无反应**：底部导航的事件绑定代码在历史改动中丢失，boot 时强制重绑（click + touchend 双保险）
+- **带空格的命令全部失败**：CGI 没有对 cmd= 做完整 URL 解码，sched status 被当成 sched%20status → unknown_command；
+  调度页、应用页、「更多」页因此卡在正在读取…。重写 CGI 解码（%20 %2D %5F %2C %5B %5D 等）
+- **ctl.sh 缺 profile / ench 转发**：profile status 返回 unknown_command，导致「更多」页印象卡渲染中断
+
+### 新增
+- **SoC 识别库**（common.sh）
+  - sm8350 按大核最高频率区分 **888（2.84GHz）/ 888+（2.995GHz）**，本机正确识别为 **888+**
+  - device_name()：内置小米/红米/一加/OPPO/vivo/华为/荣耀 30+ 机型映射
+  - device_spec()：机型屏幕分辨率、刷新率、电池容量、标称能量、充电功率、发布月份
+- **基准测试**（scripts/bench.sh）
+  - 四阶段：空载基线 3s → 单核 6s → 全核 8s → 冷却 2s
+  - 每阶段采集：平均/峰值功率、平均/峰值频率、温度
+  - 输出 data/bench.json：idle_pwr_uw、single_net_uw、multi_net_uw、uw_per_ghz、	emp_rise_dc
+  - 本机实测：空载 420mW、单核 1.22W（净 800mW）、全核 **5.55W**（净 5.13W）、302 µW/GHz
+  - 测试期间自动放开频率限制，结束后恢复原档位
+- ctl.sh bench run|status|history
+
+### 说明
+- 基准测试若在充电中运行，aseline 反映的是充电功率而非空载功耗，结论仅供参考；
+  建议拔电、熄屏后运行 ctl.sh bench run
+- 本机装了 hypercool，会持续压制频率上限，	urbo 档与基准测试的峰值频率会被限制在 2150MHz
+
+---
+
 ## v1.5.0
 
 **设备印象 + 使用学习 + AI 调优 + GPU 控制 + WebUI 流畅度**。
