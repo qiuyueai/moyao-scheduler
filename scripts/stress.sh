@@ -330,7 +330,7 @@ cmd_curve() {
 
 case "$1" in
     run)    shift; cmd_run "$@" ;;
-    detach) shift; setsid sh "$MODDIR/stress.sh" run "$@" >/dev/null 2>&1 < /dev/null & echo "{\"ok\":true,\"detached\":true,\"secs\":$(parse_secs \"${1:-180}\")}" ;;
+    detach) shift; setsid sh "$MODDIR/stress.sh" run "$@" >/dev/null 2>&1 < /dev/null & printf '{"ok":true,"detached":true,"secs":%s}\n' "$(parse_secs "${1:-180}")" ;;
     progress)
         _c=$(ls -1t "$MY_DATA/stress"/*.csv 2>/dev/null | head -1)
         if [ -z "$_c" ]; then echo '{"ok":false,"err":"no_csv"}'; else
