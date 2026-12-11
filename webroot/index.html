@@ -309,6 +309,7 @@ __MOYAO_DASH__
   <section class="view" id="v-batt"></section>
   <section class="view" id="v-chip"></section>
   <section class="view" id="v-sched"></section>
+  <section class="view" id="v-apps"></section>
   <section class="view" id="v-more"></section>
 </main>
 
@@ -327,6 +328,9 @@ __MOYAO_DASH__
   </button>
   <button data-view="sched">
     <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>调度
+  </button>
+  <button data-view="apps">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>应用
   </button>
   <button data-view="more">
     <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>更多
@@ -1794,88 +1798,243 @@ function viewSched(){
     try { st = await ctlJson('sched status'); } catch(e){}
     try { pr = await ctlJson('sched presets'); } catch(e){}
     root.innerHTML = '';
-
     if (!st || !st.clusters){
-      root.appendChild(h('div', { class:'warnbox' }, '读取调度状态失败（' + (S.lastExecErr || '无通道') + '）'));
+      root.appendChild(h('div', { class:'warnbox' }, '读取调度状态失败（' + (S.lastExecErr || S.lastErr || '无通道') + '）'));
       return;
     }
 
-    const MODE_CN = { powersave:'省电', balance:'均衡', performance:'性能', fast:'极速', default:'默认' };
-    const curMode = st.mode || 'default';
-
-    // 模式卡
-    const modeBtns = h('div', { class:'grid g4', style:'margin-top:8px' },
-      ...['powersave','balance','performance','fast'].map(m => {
-        const on = (curMode === m);
-        return h('button', { class:'btn' + (on ? ' pri' : ''), onclick: async e => {
-          e.target.disabled = true; e.target.textContent = '应用中…';
-          try {
-            const r = await ctlJson('sched mode ' + m);
-            toast(r && r.ok ? ('已切换：' + MODE_CN[m] + '（' + r.applied + ' 簇）') : '切换失败');
-            renderView('sched');
-          } catch(err){ toast('失败：' + err.message); e.target.disabled = false; e.target.textContent = MODE_CN[m]; }
-        } }, MODE_CN[m]);
-      }));
+    const MODES = [
+      { id:'daily', name:'日常省电', desc:'小核全开，中核/大核压到够用，社交应用流畅不卡',
+        pct:(pr||{}).modes && pr.modes.find(x=>x.mode==='daily') },
+      { id:'game',  name:'游戏性能', desc:'中核 87%、大核 81%，帧率优先',
+        pct:(pr||{}).modes && pr.modes.find(x=>x.mode==='game') },
+      { id:'turbo', name:'火力全开', desc:'全核硬件上限，短时爆发用，注意发热',
+        pct:(pr||{}).modes && pr.modes.find(x=>x.mode==='turbo') },
+    ];
+    const cur = st.mode || 'default';
 
     if (st.conflict){
       root.appendChild(h('div', { class:'warnbox', style:'margin-bottom:10px' },
-        '检测到其他模块正在改写 CPU 频率上限（例如 hypercool 的 cpu_watch）。本页写入可能被覆盖；' +
-        '如需本模块接管调度，请临时禁用冲突模块后重启。'));
+        '检测到其它模块在改写 CPU 频率上限（如 hypercool 的 cpu_watch）。切换档位可能被立即覆盖，' +
+        '要让本模块接管请先停用冲突模块。'));
     }
-    root.appendChild(card('调度模式', '当前：' + (MODE_CN[curMode] || curMode),
-      h('div', { class:'small dim' }, '按簇设置 CPU 最高频率（不改调速器）。写入后立即生效，可在「更多 → 回滚」恢复。'),
-      modeBtns,
-      h('div', { class:'grid g2', style:'margin-top:8px' },
-        h('button', { class:'btn', onclick: async () => {
-          const r = await ctlJson('sched reset'); toast(r && r.ok ? ('已恢复 ' + r.restored + ' 簇硬件上限') : '失败');
+
+    // 当前档位 + 前台
+    root.appendChild(card('当前档位', (st.mode_cn || cur),
+      st.foreground ? kv('前台应用', st.foreground) : null,
+      kv('自动切换', st.auto === 'on' ? '已开启' : '已关闭'),
+      h('div', { class:'grid g2', style:'margin-top:10px' },
+        h('button', { class:'btn' + (st.auto === 'on' ? ' pri' : ''), onclick: async (e) => {
+          e.target.disabled = true;
+          try {
+            const r = await ctlJson('sched auto ' + (st.auto === 'on' ? 'off' : 'on'));
+            toast(r && r.ok ? ('自动切换：' + (r.auto === 'on' ? '开' : '关')) : '操作失败');
+          } catch(err){ toast('失败'); }
           renderView('sched');
-        } }, '恢复默认'),
+        } }, st.auto === 'on' ? '关闭自动切换' : '开启自动切换'),
         h('button', { class:'btn', onclick: async () => {
-          const r = await ctlJson('tune revert'); toast(r && r.ok ? ('已回滚 ' + r.restored + ' 项') : '无快照');
+          try { const r = await ctlJson('sched reset'); toast(r && r.ok ? ('已恢复 ' + r.restored + ' 簇') : '失败'); }
+          catch(e){ toast('失败'); }
           renderView('sched');
-        } }, '回滚快照'))));
+        } }, '恢复默认'))));
+
+    // 三档
+    MODES.forEach(m => {
+      const on = (cur === m.id);
+      const pct = m.pct ? m.pct.pct.join('/') + '%' : '';
+      root.appendChild(card(m.name, on ? '使用中' : '未启用',
+        h('div', { class:'small dim' }, m.desc + (pct ? '（' + pct + '）' : '')),
+        h('button', { class:'btn' + (on ? ' pri' : ''), style:'margin-top:10px;width:100%', onclick: async (e) => {
+          e.target.disabled = true; e.target.textContent = '应用中…';
+          try {
+            const r = await ctlJson('sched mode ' + m.id);
+            if (r && r.ok){
+              let msg = '已切到 ' + r.mode_cn;
+              if (r.blocked > 0) msg += '（' + r.blocked + ' 簇被其它模块压制）';
+              toast(msg);
+            } else toast('切换失败');
+          } catch(err){ toast('失败：' + err.message); }
+          renderView('sched');
+        } }, on ? '重新应用' : '切换到' + m.name)));
+    });
 
     // 每簇
     st.clusters.forEach(c => {
-      const avail = (c.avail || '').split(' ').filter(x => x && x !== '');
-      const hw = c.hw_khz || c.max_khz || 1;
-      const lim = c.limit_khz || hw;
-      const cur = c.cur_khz || 0;
-      const pct = Math.max(0, Math.min(100, Math.round(cur / Math.max(1, lim) * 100)));
+      const avail = (c.avail || '').split(' ').filter(x => x);
+      const hw = c.hw_khz || 1, lim = c.limit_khz || hw, curf = c.cur_khz || 0;
+      const pct = Math.max(0, Math.min(100, Math.round(curf / Math.max(1, lim) * 100)));
       const sel = h('select', null, ...avail.map(f => {
-        const o = h('option', { value: f }, (f/1000).toFixed(0) + ' MHz');
+        const o = h('option', { value: f }, (f / 1000).toFixed(0) + ' MHz');
         if (Number(f) === lim) o.selected = true;
         return o;
       }));
       root.appendChild(card(c.policy + ' · CPU ' + (c.cpus || '').replace(/,/g, ','),
-        (cur/1000).toFixed(0) + ' / ' + (lim/1000).toFixed(0) + ' MHz',
-        kv('当前频率', (cur/1000).toFixed(0) + ' MHz'),
-        kv('当前上限', (lim/1000).toFixed(0) + ' MHz'),
-        kv('硬件上限', (hw/1000).toFixed(0) + ' MHz'),
+        (curf / 1000).toFixed(0) + ' / ' + (lim / 1000).toFixed(0) + ' MHz',
+        kv('当前频率', (curf / 1000).toFixed(0) + ' MHz'),
+        kv('当前上限', (lim / 1000).toFixed(0) + ' MHz'),
+        kv('硬件上限', (hw / 1000).toFixed(0) + ' MHz'),
         kv('调速器', c.gov || '--'),
         bar(pct, pct > 80 ? 'warn' : 'ok'),
         h('div', { class:'row', style:'gap:8px;margin-top:8px' },
           h('div', { style:'flex:1' }, sel),
-          h('button', { class:'btn', style:'flex:0 0 auto', onclick: async e => {
-            const v = sel.value;
+          h('button', { class:'btn', style:'flex:0 0 auto', onclick: async (e) => {
             e.target.disabled = true;
             try {
-              const r = await ctlJson('sched set ' + c.policy + ' ' + v);
-              toast(r && r.ok ? ('已设 ' + c.policy + ' = ' + (r.set_khz/1000).toFixed(0) + 'MHz') : '写入失败');
-              renderView('sched');
+              const r = await ctlJson('sched set ' + c.policy + ' ' + sel.value);
+              toast(r && r.ok ? ('已设 ' + c.policy + ' = ' + (r.set_khz / 1000).toFixed(0) + 'MHz') : '写入失败');
             } catch(err){ toast('失败'); }
-            e.target.disabled = false;
+            renderView('sched');
           } }, '应用'))));
     });
 
-    if (pr && pr.modes){
-      root.appendChild(card('预设说明', pr.soc,
-        h('div', { class:'small dim' },
-          pr.modes.map(m => (MODE_CN[m.mode] || m.mode) + ' ' + m.pct.join('/') + '%').join(' · ')),
-        h('div', { class:'hint', style:'margin-top:6px' },
-          '百分比基于各簇硬件上限，并 clamp 到该簇真实可用频点；写入 scaling_max_freq，重启后由系统恢复。')));
-    }
+    // 应用档位映射
+    const maps = st.map || [];
+    const mapCard = card('应用档位映射', maps.length + ' 条',
+      h('div', { class:'small dim' }, '为指定 App 固定档位；开启自动切换后切到该 App 会自动应用。'),
+      maps.length ? h('div', null, ...maps.map(x => h('div', { class:'row', style:'padding:6px 0;border-bottom:1px solid var(--line)' },
+        h('div', { style:'flex:1' }, x.pkg),
+        h('span', { class:'tag' }, x.mode),
+        h('button', { class:'btn', style:'flex:0 0 auto;padding:4px 10px', onclick: async () => {
+          try { await ctlJson('sched map-del ' + x.pkg); toast('已删除'); } catch(e){}
+          renderView('sched');
+        } }, '删除')))) : h('div', { class:'small dim' }, '（暂无）'),
+      h('div', { style:'margin-top:10px' },
+        h('button', { class:'btn', onclick: async () => {
+          const pkg = prompt('输入包名（如 com.tencent.mm）');
+          if (!pkg) return;
+          const m = prompt('档位：daily / game / turbo', 'daily');
+          if (!m) return;
+          try { const r = await ctlJson('sched map ' + pkg.trim() + ' ' + m.trim()); toast(r && r.ok ? '已添加' : '失败'); }
+          catch(e){ toast('失败'); }
+          renderView('sched');
+        } }, '添加映射')));
+    root.appendChild(mapCard);
   })();
+}
+
+
+function viewApps(){
+  const root = $('#v-apps'); root.innerHTML = '';
+  root.appendChild(h('div', { class:'empty' }, '正在扫描应用…'));
+
+  const ui = { filter:'user', q:'', showSys:false };
+
+  const load = async () => {
+    let data = null, cloud = null;
+    try { data = await ctlJson('apps list'); } catch(e){}
+    try { cloud = await ctlJson('apps cloud'); } catch(e){}
+    root.innerHTML = '';
+    if (!data || !data.apps){
+      root.appendChild(h('div', { class:'warnbox' }, '读取应用列表失败（' + (S.lastExecErr || S.lastErr || '无通道') + '）'));
+      return;
+    }
+    const apps = data.apps;
+    const st = { user:0, system:0, frozen:0 };
+    apps.forEach(a => { if (a.kind === 'user') st.user++; else st.system++; if (a.frozen) st.frozen++; });
+
+    // 概览
+    root.appendChild(card('应用扫描', apps.length + ' 个',
+      h('div', { class:'grid g3', style:'margin-top:6px' },
+        h('div', null, h('div', { class:'small dim' }, '用户应用'), h('div', { class:'big' }, String(st.user))),
+        h('div', null, h('div', { class:'small dim' }, '系统应用'), h('div', { class:'big' }, String(st.system))),
+        h('div', null, h('div', { class:'small dim' }, '已冻结'), h('div', { class:'big' }, String(st.frozen)))),
+      h('div', { class:'small dim', style:'margin-top:8px' }, '前台：' + (data.foreground || '--')),
+      h('div', { class:'grid g2', style:'margin-top:10px' },
+        h('button', { class:'btn', onclick: async (e) => {
+          e.target.disabled = true; e.target.textContent = '扫描中…';
+          try { const r = await ctlJson('apps scan'); toast('扫描完成：' + (r.total || 0) + ' 个'); }
+          catch(err){ toast('扫描失败'); }
+          load();
+        } }, '重新扫描'),
+        h('button', { class:'btn', onclick: async () => {
+          try { const r = await ctlJson('apps restore-all'); toast('已解冻 ' + (r.restored || 0) + ' 个'); }
+          catch(e){ toast('失败'); }
+          load();
+        } }, '全部解冻'))));
+
+    // 云控
+    if (cloud && cloud.items && cloud.items.length){
+      const l1 = cloud.items.filter(x => x.level === 'L1');
+      const l2 = cloud.items.filter(x => x.level === 'L2');
+      root.appendChild(card('云控 / 遥测', cloud.items.length + ' 个可冻结',
+        h('div', { class:'small dim' }, 'L1 为广告/统计/遥测，冻结无副作用；L2 含推送，冻结后可能收不到通知。'),
+        l1.length ? h('div', { style:'margin-top:10px' },
+          h('div', { class:'small' }, 'L1 安全（' + l1.length + '）'),
+          ...l1.map(x => h('div', { class:'row', style:'padding:6px 0;border-bottom:1px solid var(--line)' },
+            h('div', { style:'flex:1' },
+              h('div', null, x.desc),
+              h('div', { class:'small dim' }, x.pkg)),
+            h('button', { class:'btn', style:'flex:0 0 auto;padding:4px 10px' + (x.frozen ? ' pri' : ''), onclick: async () => {
+              try {
+                const r = x.frozen ? await ctlJson('apps unfreeze ' + x.pkg) : await ctlJson('apps freeze ' + x.pkg);
+                toast(r && (r.frozen > 0 || r.unfrozen > 0) ? (x.frozen ? '已解冻' : '已冻结') : '未变更');
+              } catch(e){ toast('失败'); }
+              load();
+            } }, x.frozen ? '解冻' : '冻结')))) : null,
+        l1.filter(x => !x.frozen).length ? h('button', { class:'btn pri', style:'margin-top:10px;width:100%', onclick: async () => {
+          try { const r = await ctlJson('apps cloud-apply L1'); toast('已冻结 ' + (r.frozen || 0) + ' 个 L1 云控'); }
+          catch(e){ toast('失败'); }
+          load();
+        } }, '一键冻结全部 L1') : null));
+    }
+
+    // 筛选
+    const filt = (name, label) => h('button', { class:'btn' + (ui.filter === name ? ' pri' : ''), onclick: () => { ui.filter = name; render(); } }, label);
+    const filterBar = h('div', { class:'grid g4', style:'margin:12px 0 8px' },
+      filt('user', '用户'), filt('system', '系统'), filt('frozen', '已冻结'), filt('all', '全部'));
+
+    const qInput = h('input', { type:'text', placeholder:'搜索名称或包名', value: ui.q,
+      style:'width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--txt);margin-bottom:8px',
+      oninput: (e) => { ui.q = e.target.value.trim().toLowerCase(); render(); } });
+
+    const listBox = h('div', null);
+    root.appendChild(filterBar);
+    root.appendChild(qInput);
+    root.appendChild(listBox);
+
+    function render(){
+      // 重绘筛选按钮状态
+      [...filterBar.children].forEach((b, i) => b.className = 'btn' + ((['user','system','frozen','all'][i] === ui.filter) ? ' pri' : ''));
+      listBox.innerHTML = '';
+      let arr = apps.filter(a => {
+        if (ui.filter === 'user') return a.kind === 'user';
+        if (ui.filter === 'system') return a.kind === 'system';
+        if (ui.filter === 'frozen') return a.frozen;
+        return true;
+      });
+      if (ui.q){
+        arr = arr.filter(a => (a.name || '').toLowerCase().includes(ui.q) || (a.pkg || '').toLowerCase().includes(ui.q));
+      }
+      const CATCN = { social:'社交', video:'视频', music:'音乐', shop:'购物', food:'外卖', travel:'出行',
+                      game:'游戏', pay:'支付', office:'办公', dev:'工具', system:'系统', app:'应用' };
+      const shown = arr.slice(0, 120);
+      const wrap = h('div', { class:'card' },
+        h('div', { class:'row' }, h('div', { style:'flex:1' }, '共 ' + arr.length + ' 个' + (arr.length > shown.length ? '（显示前 120）' : '')), null));
+      shown.forEach(a => {
+        const btn = h('button', { class:'btn', style:'flex:0 0 auto;padding:4px 10px' + (a.frozen ? ' pri' : ''),
+          onclick: async (e) => {
+            if (a.guarded){ toast('受保护应用，不可冻结'); return; }
+            e.target.disabled = true;
+            try {
+              const r = a.frozen ? await ctlJson('apps unfreeze ' + a.pkg) : await ctlJson('apps freeze ' + a.pkg);
+              const okN = r && (r.frozen || r.unfrozen || 0) > 0;
+              toast(okN ? (a.frozen ? '已解冻 ' : '已冻结 ') + a.name : (r && r.detail ? '未变更（受保护或已冻结）' : '失败'));
+            } catch(err){ toast('失败'); }
+            load();
+          } }, a.frozen ? '解冻' : '冻结');
+        wrap.appendChild(h('div', { class:'row', style:'padding:8px 0;border-bottom:1px solid var(--line)' },
+          h('div', { style:'flex:1;min-width:0' },
+            h('div', { style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, a.name || a.pkg),
+            h('div', { class:'small dim', style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, a.pkg)),
+          h('span', { class:'tag', style:'flex:0 0 auto' }, CATCN[a.cat] || a.cat),
+          a.frozen ? h('span', { class:'tag', style:'flex:0 0 auto;color:var(--warn)' }, '冻结') : null,
+          btn));
+      });
+      listBox.appendChild(wrap);
+    }
+    render();
+  };
+  load();
 }
 
 /* ================= 视图：更多 ================= */
@@ -2058,7 +2217,7 @@ function viewMore(){
 }
 
 /* ================= 路由与初始化 ================= */
-const VIEWS = { home: viewHome, chart: viewChart, batt: viewBatt, chip: viewChip, sched: viewSched, more: viewMore };
+const VIEWS = { home: viewHome, chart: viewChart, batt: viewBatt, chip: viewChip, sched: viewSched, apps: viewApps, more: viewMore };
 
 function renderView(name){
   S.view = name;
