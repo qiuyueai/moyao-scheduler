@@ -1,6 +1,6 @@
 # 濹瑶调度 · Moyao Scheduler
 
-[![release](https://github.com/USER/REPO/actions/workflows/release.yml/badge.svg)](https://github.com/USER/REPO/actions/workflows/release.yml)
+[![release](https://github.com/qiuyueai/moyao-scheduler/actions/workflows/release.yml/badge.svg)](https://github.com/qiuyueai/moyao-scheduler/actions/workflows/release.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-KernelSU%20%7C%20APatch%20%7C%20Magisk-3ddc84.svg)](#2-安装)
 
@@ -9,8 +9,6 @@
 >
 > KernelSU / APatch / Magisk 模块形态，WebUI 内置，无需外部 App。
 > 版本：v1.3.0 · 适用：高通骁龙（SM8350 真机验证，SM8750 / SM8850 已适配模型，其它骁龙走通用模型）
-
-> 把上面的 `USER/REPO` 换成你的 GitHub 用户名与仓库名（发布步骤见 [`docs/发布到GitHub.md`](docs/发布到GitHub.md)）。
 
 ---
 
@@ -35,7 +33,7 @@
 
 ## 2. 安装
 
-1. 下载 `moyao-scheduler-v1.0.0.zip`。
+1. 从 [Releases](https://github.com/qiuyueai/moyao-scheduler/releases) 下载最新 `moyao-scheduler-v1.3.0.zip`。
 2. KernelSU / APatch / Magisk → 模块 → 从本地安装 → 选择 zip → 重启（部分管理器可免重启）。
 3. 重启后模块列表点「打开」进入 WebUI；执行按钮可看终端状态。
 
