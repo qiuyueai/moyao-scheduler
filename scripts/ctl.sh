@@ -302,6 +302,7 @@ case "$1" in
     tune)     shift; sh "$MODDIR/tune.sh" "$@" ;;
     hl)       shift; sh "$MODDIR/hl.sh" "$@" ;;
     sched)    shift; sh "$MODDIR/sched.sh" "$@" ;;
+    apps)     shift; sh "$MODDIR/apps.sh" "$@" ;;
     config)
         shift
         case "$1" in
