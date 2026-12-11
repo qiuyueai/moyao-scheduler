@@ -1,0 +1,18 @@
+# 濹瑶调度 · SELinux 放行（KernelSU / Magisk 启动时应用）
+# 目标：让 su 域可读 power_supply / sysfs / proc / cgroup 节点
+allow su sysfs dir { search read open getattr }
+allow su sysfs file { read open getattr map }
+allow su sysfs_type dir { search read open getattr }
+allow su sysfs_type file { read open getattr map }
+allow su proc dir { search read open getattr }
+allow su proc file { read open getattr }
+allow su proc_type dir { search read open getattr }
+allow su proc_type file { read open getattr }
+allow su cgroup dir { search read open getattr }
+allow su cgroup file { read open getattr write }
+allow su power_supply dir { search read open getattr }
+allow su power_supply file { read open getattr }
+allow su thermal dir { search read open getattr }
+allow su thermal file { read open getattr }
+allow su sysfs_batteryinfo dir { search read open getattr }
+allow su sysfs_batteryinfo file { read open getattr }
