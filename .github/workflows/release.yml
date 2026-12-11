@@ -1,0 +1,49 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 校验脚本
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck >/dev/null 2>&1 || true
+          for f in scripts/*.sh *.sh; do
+            bash -n "$f"
+            if command -v shellcheck >/dev/null; then shellcheck -S error "$f" || true; fi
+          done
+      - name: 打包模块
+        run: |
+          python tools/package.py --src . --out "dist/moyao-scheduler-${GITHUB_REF_NAME}.zip"
+      - name: 产物校验
+        run: |
+          python - <<'PY'
+          import glob, zipfile, sys
+          files = glob.glob('dist/*.zip')
+          if not files:
+              print('no zip produced'); sys.exit(1)
+          p = files[0]
+          z = zipfile.ZipFile(p)
+          names = z.namelist()
+          need = ['module.prop', 'customize.sh', 'service.sh', 'action.sh',
+                  'META-INF/com/google/android/update-binary',
+                  'webroot/index.html', 'scripts/ctl.sh', 'scripts/sched.sh']
+          miss = [n for n in need if n not in names]
+          print('file:', p)
+          print('entries:', len(names), 'missing:', miss)
+          if miss:
+              sys.exit(1)
+          PY
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
