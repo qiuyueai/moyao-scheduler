@@ -414,6 +414,8 @@ case "$1" in
     hl)       shift; sh "$MODDIR/hl.sh" "$@" ;;
     sched)    shift; sh "$MODDIR/sched.sh" "$@" ;;
     apps)     shift; sh "$MODDIR/apps.sh" "$@" ;;
+    profile) shift; sh "$MODDIR/profile.sh" "$@" ;;
+    bench)   shift; sh "$MODDIR/bench.sh" "$@" ;;
     config)
         shift
         case "$1" in
