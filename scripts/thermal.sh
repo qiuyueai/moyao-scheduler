@@ -85,10 +85,51 @@ cmd_on() {
     printf '{"ok":true,"disabled":false,"restored":%s}\n' "$_n"
 }
 
+# 接管模式：持续保持限频解除（由守护周期调用 maintain）
+cmd_takeover() {
+    _v=$1
+    case "$_v" in
+        on)
+            printf 'takeover=1\nts=%s\n' "$(now_ts)" >> "$TCONF" 2>/dev/null
+            cmd_off >/dev/null 2>&1
+            printf '{"ok":true,"takeover":true,"note":"已接管温控，由模块维持频率上限；重启后失效"}\n' ;;
+        off)
+            printf 'takeover=0\nts=%s\n' "$(now_ts)" >> "$TCONF" 2>/dev/null
+            cmd_on >/dev/null 2>&1
+            printf '{"ok":true,"takeover":false}\n' ;;
+        maintain)
+            _on=$(sed -n 's/^takeover=//p' "$TCONF" 2>/dev/null | tail -1)
+            if [ "$_on" = "1" ]; then
+                _n=0
+                for cd in /sys/class/thermal/cooling_device*; do
+                    [ -d "$cd" ] || continue
+                    _ty=$(cat "$cd/type" 2>/dev/null)
+                    case "$_ty" in thermal-cpufreq-*)
+                        _cur=$(cat "$cd/cur_state" 2>/dev/null)
+                        if [ "${_cur:-0}" != "0" ]; then
+                            chmod 0644 "$cd/cur_state" 2>/dev/null
+                            printf '0' > "$cd/cur_state" 2>/dev/null
+                            _n=$((_n + 1))
+                        fi
+                        ;;
+                    esac
+                done
+                [ "$_n" -gt 0 ] && printf '{"ok":true,"maintain":true,"fixed":%s}\n' "$_n" || echo '{"ok":true,"maintain":true,"fixed":0}'
+            else
+                echo '{"ok":true,"maintain":false,"takeover":"off"}'
+            fi
+            ;;
+        *)
+            _on=$(sed -n 's/^takeover=//p' "$TCONF" 2>/dev/null | tail -1)
+            printf '{"ok":true,"takeover":%s}\n' "$([ "$_on" = "1" ] && echo true || echo false)" ;;
+    esac
+}
+
 case "$1" in
     status) th_detail ;;
     state)  th_state ;;
     off)    cmd_off ;;
     on)     cmd_on ;;
+    takeover) shift; cmd_takeover "$1" ;;
     *)      th_detail ;;
 esac
