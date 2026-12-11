@@ -1,5 +1,167 @@
 # 更新日志
 
+## v2.0.0（正式版）
+
+**原生 APK 重构 + 强行接管调度 + 6 个真 bug 修复**
+
+### 新增能力
+- **强行接管调度** `sched takeover on|off|status|maintain`
+  - 守护每 8 次采样校正频率上限
+  - 实测：压制 844800 → maintain → 自动改回 1785600
+- **换机体检** `selfcheck.sh`（9 类 35 项，实测 PASS 35 / FAIL 0）
+- **调度验证** `verify.sh`（full / clamped / nochange 判定）
+- **掉帧采集** `jank.sh`（接 autotune 负反馈，>5% 回退 5%）
+- **电池健康分级** `battery.sh`（预判/实测 + 魔改检测）
+- **充电管理** `charge.sh`（限流/上限/夜间慢充/温保）
+- **规则引擎** `rules.sh`（条件 → 动作）
+- **阅读档** `sched mode reading`（70/45/40，实测生效）
+
+### 修复的真 bug
+
+| # | Bug | 根因 |
+|---|---|---|
+| 1 | `reading` 档完全不生效 | `apply_mode` 白名单漏了 `reading` |
+| 2 | APK 构建失败（d8） | 118 class 路径超 Windows 8191 命令行限制 → 改 jar 输入 |
+| 3 | AppsPage 构造崩溃 | `addView` 重复挂载同一 View |
+| 4 | `detect_cells` 变量覆盖 | 内部 `for _f` 覆盖调用方日志路径变量 → 加 `dcv_` 前缀 |
+| 5 | `soc_family` 死分支 | `lahaina`/`kona` 在拼接串里永远匹配不到 |
+| 6 | APK series 空白 | native 桥 8s 超时截断 144KB 数据 → 大数据走 HTTP |
+
+### 原生 APK（开发版 3.0）
+- 7 页面：概览 / 曲线 / 电池 / 芯片 / 调度 / 应用 / 更多
+- 14 个类 / 4200 行 / 129 KB
+- 架构：线程池 + TTL 缓存 + View 切换不重建
+- 手工工具链：aapt2 → javac → jar → d8 → zipalign → apksigner
+
+### 工程
+- `check.py` 豁免 sed/awk 行（修误报）
+- CI 接入 `test_algo.js` + `check.py`
+- 中文路径导致 aapt2/aapt 崩溃 → 工具链移到英文路径
+
+---
+
+## v2.0.0
+
+### 调度与温控
+- **阅读档** `sched reading`：小核 70% / 中核 45% / 大核 40%，熄屏、听歌、看小说场景再省 15–20%
+- **接管模式** `thermal takeover on|off|maintain`：开启后由模块持续维持限频解除（守护每 5 分钟维护一次），重启失效
+- 场景自动切换识别音乐/阅读类应用 → `reading` 档
+
+### 数据准确性
+- **熄屏基线**：`baseline_uw` 不再恒为 0，改用最近熄屏样本的 **P10** 滚动估计
+- **能量积分**：`energy_wh` 优先用采样积分得到的 `en_uwh`，退化时才用容量×标称电压
+- **日志滚动**：自动清理 30 天前的 `data/*.log`
+- **电池健康分级**（`battery.sh`）：预判/实测双模式 + 魔改检测（容量比 >120% / <60% / 低循环衰减 / 循环数缺失）
+
+### 掉帧率负反馈
+- 新增 `jank.sh`：解析 `dumpsys gfxinfo` 的掉帧率、p50/p90/p95/p99
+- **autotune 闭环**：每夜调优后采样一次掉帧率，**>5% 自动回退 5%**，记入证据链 `jank_rollback`
+- 本机实测：`jank_pct 8.77%`、`p50 5ms / p90 19ms / p95 121ms`
+
+### WebUI
+- **顶栏精简**：「濹瑶调度 / 采集中」移入「更多」页运行状态卡，顶部只留 28px 细条（型号·SoC·通道·时间 + 状态点）
+- **功率图多图层**：功率面积（左轴）+ CPU/GPU 频率（右轴）+ 温度 + 亮屏带，五层叠加
+- **AI 与设备印象合并**：印象卡改名「AI · 设备印象与学习」，AI 设置卡紧邻展示
+- **首屏 20–30 秒 → 8 秒**：boot 只并行等 `status + power`，重数据后台补
+- **三个数字接 `ctl power`**：充电/放电语义分开，充电时不再显示假的整机功率与续航
+- **设备参数卡不再消失**：`S.profile` 缓存 + 每次渲染重绘
+
+### 工程
+- `check.py` 引号检查豁免 `sed/awk/tr/grep/cut/sort` 行（修掉 `ai.sh` 的反复误报）
+- CI 增加 `test_algo.js` 算法测试与 `check.py` 结构校验
+- 作者名更正：`YG` → `LINMEYAO`
+
+## v2.0.0 追加（电芯识别）
+
+### 电芯数与电压归一
+- **三依据自动识别**：手动配置 > oltage_max_design（满电设计电压）> 当前电压量级
+  - ≤5.0V → 1S；≤9.5V → 2S；否则 3S
+- **人工纠正**：ctl config set BATT_CELLS auto|1|2|3，WebUI「更多」页有按钮组
+- **合理性校验**：单芯归一后须落在 3.0–4.5V，超出则 olt_ok:false 并在 UI 标红
+- **单芯电压**：新增 cell_volt_uv，电量环显示「2S · 单芯 4.33V」
+- **能量语义修正**：energy_wh = 剩余能量（容量×单芯标称 3.85V）；累计放电量独立为 en_wh_total
+- MIX 4 实测：cells=2、cell_volt_uv=4328000、olt_ok=true
+- 手动设为 1S 时正确报警：cell_volt_uv=8656000、olt_ok=false
+
+### 修复
+- detect_cells() 内部循环变量 _f 覆盖了调用方的日志路径变量，导致放电统计读空文件 → 全部改为 dcv_ 前缀
+
+## v2.0.0 追加（充电管理 · 规则引擎 · 单元测试）
+
+### 充电管理（`scripts/charge.sh`）
+
+**先做了能力探测，结论决定了实现方式**：
+
+| 节点 | 实测结果 | 是否采用 |
+|---|---|---|
+| `constant_charge_current` | 可写，3400→1500mA 生效 | ✅ 唯一抓手 |
+| `voltage_max` | 写入被拒（Permission denied，内核锁） | ❌ |
+| `usb/input_current_limit` | 写入即被覆盖 | ❌ |
+| `charge_control_limit` | 可写但不改变电压（是电流档位） | ❌ |
+
+由于**无法直接设定截止电压**，「充电上限」改为「SOC 到线后把电流压到最低」实现。
+
+- `charge status` 当前状态（含是否可写）
+- `charge limit <mA>` 限流（300–4000）
+- `charge max <pct>` 充电上限（50–100）
+- `charge night on|off` 夜间慢充（22:00–07:00 自动 1A）
+- `charge temp <℃>` 温度保护（>阈值电流减半）
+- `charge apply` 守护周期套用
+- `charge restore` 恢复出厂值
+
+真机实测：`{"applied":true,"from_ma":3400,"to_ma":1500}` → 恢复 `3400000` ✅
+首次运行自动备份原值到 `data/charge_orig.conf`。
+
+### 规则引擎（`scripts/rules.sh`）
+
+把已有的切档/冻结/限充/温控串成「条件 → 动作」：
+
+```bash
+ctl rules add lowbat "soc<15" "charge_limit=1000,log=battery_low"
+ctl rules list | test <name> | enable/disable | del
+```
+
+- **条件**：`soc>N` `soc<N` `temp>N` `charging=0|1` `screen=0|1` `time>=N` `fg=<pkg>` `any`，逗号分隔表示「与」
+- **动作**：`mode=` `freeze=` `charge_max=` `charge_limit=` `thermal=` `log=`
+- 守护每 2 分钟评估一次，命中写 `data/rules.log`
+
+### common.sh 四个真 bug 修复（由单元测试发现）
+
+| # | 函数 | 问题 | 影响 |
+|---|---|---|---|
+| 1 | `numz` | 任意位置 `-` 都放行（`-`、`1-2` 原样返回） | 下游 `$(( ))` 语法错 |
+| 2 | `json_esc` | 换行/回车被 **删除** 而非转义 | 多行文本写 JSON 时粘成一行 |
+| 3 | `read_unit_v` | 用 `read`，EOF 无换行时返回非 0 被误判为失败 | 某些内核节点静默读成 0 |
+| 4 | `soc_family` | `lahaina`/`kona` 分支永远不命中（case 拼接含 `-`） | 只给 platform 的 ROM 降到 generic |
+
+修复后又发现 `*-kona` 通配过宽（`sm8150-kona` 被误判成 865），收窄为 `-kona`。
+
+### 单元测试（`tests/test_shell.sh`）
+
+- 67 个断言，**PASS 67 / FAIL 0**，5 项因依赖真机 sysfs 跳过
+- 覆盖 `numz` / `json_esc` / `read_unit` / `detect_unit_scale` / `cells_volt_ok` / `soc_family`
+- `STRICT=1` 模式可把已知规格偏差计入 FAIL，用于回归门禁
+- 用 mktemp 造桩 sysfs，`trap` 清理，纯 POSIX（无 bashism）
+
+### WebUI 拆分（第一步）
+
+- `webroot/src/power-chart.js`：`chartToggles` / `chartLegend` / `drawPower` 独立成模块
+- `webroot/index.src.html`：保留 `/* @@INJECT:power-chart */` 占位
+- `tools/build_webui.py`：构建时内联为单文件 `index.html`（可重复构建）
+- 图例现在**可点击切换图层**（前三次失败是因为在主文件里正则挖洞吃掉了相邻代码）
+
+### 印象可视化
+
+「更多」页印象卡新增：SOH 对比条（含 80% 寿命线）、标定进度条（N/20）、近 7 天功率/温度/亮屏均值条。
+
+---
+
+### 已知未完成
+- 功率图图例点击切换图层（三次尝试均破坏 JS 结构，列入 WebUI 重构）
+
+---
+
+
 ## v1.9.0
 
 **AI 厂商预选 + 模型拉取开关 + 压力测试自选时长**。
