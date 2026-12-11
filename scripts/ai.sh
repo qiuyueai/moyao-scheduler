@@ -116,7 +116,53 @@ extract_content() {
         sed 's/\\n/\n/g; s/\\"/"/g; s/\\t/ /g'
 }
 
-cmd_prompt() { build_prompt "$1"; }
+# 真正把问题发给 AI 并返回回答。
+# 之前这里只调 build_prompt（拼字符串），所以 `ai prompt xxx` 输出的是 prompt 本身
+# 而不是 AI 的回答 —— 这就是"AI 分析点了没反应"的直接原因。
+cmd_prompt() {
+    _q=$1
+    [ -z "$_q" ] && { echo '{"ok":false,"err":"empty_question"}'; return 1; }
+    _key=$(read_key)
+    [ -z "$_key" ] && { echo '{"ok":false,"err":"no_key","hint":"先执行 ctl.sh ai key <你的Key>"}'; return 1; }
+
+    _ep=$(cfg_get AI_ENDPOINT "https://api.deepseek.com/v1/chat/completions")
+    _md=$(cfg_get AI_MODEL "deepseek-chat")
+    _to=$(cfg_get AI_TIMEOUT 90)
+
+    _body=$MY_DATA/.ai_body.json
+    _out=$MY_DATA/.ai_resp.json
+
+    # 系统角色 + 用户问题，JSON 转义用 json_esc
+    printf '{"model":"%s","max_tokens":%s,"temperature":0.3,"messages":[{"role":"system","content":"%s"},{"role":"user","content":"%s"}]}' \
+        "$(json_esc "$_md")" "$(cfg_get AI_MAX_TOKENS 800)" \
+        "$(json_esc '你是资深安卓功耗与电池系统工程师，专精骁龙平台的电源管理、库仑计、热管理与调度器。只依据给定数据回答，数据不足要明确指出，不要编造。回答用简体中文，控制在 300 字内。')" \
+        "$(json_esc "$_q")" > "$_body" 2>/dev/null
+
+    http_post "$_ep" "$_body" "$_out"
+    _rc=$?
+    rm -f "$_body" 2>/dev/null
+
+    if [ "$_rc" != "0" ] || [ ! -s "$_out" ]; then
+        rm -f "$_out" 2>/dev/null
+        printf '{"ok":false,"err":"http_%s","endpoint":"%s"}\n' "$_rc" "$(json_esc "$_ep")"
+        return 1
+    fi
+
+    # 提取 content
+    _content=$(sed -n 's/.*"content"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_out" | head -1)
+    if [ -z "$_content" ]; then
+        _err=$(grep -o '"message"[[:space:]]*:[[:space:]]*"[^"]*"' "$_out" 2>/dev/null | head -1)
+        [ -z "$_err" ] && _err=$(head -c 200 "$_out" | tr -d '\n')
+        rm -f "$_out" 2>/dev/null
+        printf '{"ok":false,"err":"bad_response","detail":"%s"}\n' "$(json_esc "$_err")"
+        return 1
+    fi
+
+    rm -f "$_out" 2>/dev/null
+    # 把 \n 字面量还原成真实换行
+    _content=$(printf '%s' "$_content" | sed 's/\\n/\n/g')
+    printf '{"ok":true,"model":"%s","answer":"%s"}\n' "$(json_esc "$_md")" "$(json_esc "$_content")"
+}
 
 cmd_test() {
     _key=$(read_key)
@@ -340,9 +386,19 @@ cmd_key() {
             echo '{"ok":true}' ;;
         setb64)
             [ -z "$2" ] && { echo '{"ok":false,"err":"empty"}'; return 1; }
-            printf '%s' "$2" | base64 -d > "$AI_KEY_FILE" 2>/dev/null
+            # toybox 的 base64 解码参数在不同 Android 版本上不一致（-d / --decode / -D），
+            # 逐个尝试；都失败就当成明文 Key 直接写（用户可能就传了明文）。
+            _dec=""
+            for _f in -d --decode -D; do
+                _dec=$(printf '%s' "$2" | base64 $_f 2>/dev/null)
+                [ -n "$_dec" ] && break
+            done
+            [ -z "$_dec" ] && _dec="$2"
+            printf '%s' "$_dec" > "$AI_KEY_FILE"
             chmod 0600 "$AI_KEY_FILE" 2>/dev/null
-            echo '{"ok":true}' ;;
+            _len=$(wc -c < "$AI_KEY_FILE" 2>/dev/null | tr -d ' ')
+            printf '{"ok":true,"len":%s}
+' "${_len:-0}" ;;
         clear)
             rm -f "$AI_KEY_FILE"
             echo '{"ok":true}' ;;
