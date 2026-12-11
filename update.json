@@ -1,6 +1,6 @@
 {
-  "version": "v1.7.0",
-  "versionCode": 170,
-  "zipUrl": "https://github.com/qiuyueai/moyao-scheduler/releases/download/v1.7.0/moyao-scheduler-v1.7.0.zip",
+  "version": "v1.8.0",
+  "versionCode": 180,
+  "zipUrl": "https://github.com/qiuyueai/moyao-scheduler/releases/download/v1.8.0/moyao-scheduler-v1.8.0.zip",
   "changelog": "https://raw.githubusercontent.com/qiuyueai/moyao-scheduler/main/CHANGELOG.md"
 }
