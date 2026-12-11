@@ -245,10 +245,15 @@ cmd_daemon() {
     logf "daemon start pid=$$"
     append_event daemon_start "ver=1.1.0"
 
-    _last_hour=""; _last_day=""
+    _last_hour=""; _last_day=""; _prev_samples_now=0
     while :; do
         _t0=$(now_ts)
         do_sample >/dev/null 2>&1
+        _prev_samples_now=$((_prev_samples_now + 1))
+        # 场景自动切档：每 2 次采样（约 20s）检测前台并按映射切换
+        if [ $(( _prev_samples_now % 2 )) -eq 1 ] && [ -f "$MODDIR/sched.sh" ]; then
+            ( sh "$MODDIR/sched.sh" tick >/dev/null 2>&1 ) &
+        fi
 
         _h=$(hour_tag)
         if [ "$_h" != "$_last_hour" ]; then
