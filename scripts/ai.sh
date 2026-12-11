@@ -247,6 +247,28 @@ cmd_history() {
 }
 
 # 分析设备印象 + 使用画像，输出可执行的频率建议（JSON）
+cmd_analyze_freeze() {
+    _ctx=$1
+    [ -f "$_ctx" ] || { echo '{"ok":false,"err":"no_ctx"}'; return 1; }
+    _ep=$(cfg_get AI_ENDPOINT "https://api.deepseek.com/v1/chat/completions")
+    _sys='你是安卓省电专家。基于应用列表挑出建议冻结的应用（仅建议）。
+只输出一行 JSON 数组，最多 10 项：
+[{"pkg":"包名","name":"中文名","risk":"low","why":"理由"}]
+绝不包括：微信/QQ/支付宝/银行/输入法/桌面/系统UI/GMS/相机/电话/短信。'
+    _user=$(head -c 4000 "$_ctx" 2>/dev/null)
+    _prompt=$(printf '%s\n\n=== 应用列表 ===\n%s' "$_sys" "$_user")
+    _body=$MY_DATA/.ai_body.json
+    _out=$MY_DATA/.ai_resp.json
+    json_body "$_prompt" > "$_body" 2>/dev/null
+    http_post "$_ep" "$_body" "$_out"
+    _content=$(extract_content "$_out" 2>/dev/null)
+    rm -f "$_body" "$_out" 2>/dev/null
+    [ -z "$_content" ] && { echo '{"ok":false,"err":"no_content"}'; return 1; }
+    _arr=$(printf '%s' "$_content" | tr -d '\n' | sed -n 's/.*\(\[.*\]\).*/\1/p' | head -1)
+    [ -z "$_arr" ] && { echo '{"ok":false,"err":"bad_json","raw":"'"$(json_esc "$_content")"'"}'; return 1; }
+    printf '{"ok":true,"ts":%s,"items":%s}\n' "$(now_ts)" "$_arr"
+}
+
 cmd_ask_profile() {
     _ctxfile=$1
     [ -f "$_ctxfile" ] || { echo '{"ok":false,"err":"no_ctx"}'; return 1; }
@@ -302,6 +324,7 @@ cmd_ask_profile() {
 
 case "$1" in
     ask-profile) shift; cmd_ask_profile "$1" ;;
+    analyze-freeze) shift; cmd_analyze_freeze "$1" ;;
     prompt)  shift; cmd_prompt "$@" ;;
     analyze) shift; cmd_analyze "$@" ;;
     test)    cmd_test ;;
