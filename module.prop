@@ -1,9 +1,9 @@
 id=moyao_scheduler
 name=濹瑶调度 · 骁龙能耗与容量实验室
-version=v1.9.0
-versionCode=190
-author=LINMEYAO
-description=功耗/电量/芯片能耗采集 · 20 轮容量标定 · 衰减与内阻建模 · 证据链 · AI 日志分析与白名单调优 · Soft Glass 外观。骁龙通用（SM8750/SM8850/SM8350 已验证）。
+version=v2.0.0
+versionCode=200
+author=LINMEYAO (qiuyueai/moyao-scheduler)
+description=功耗/电量/芯片能耗采集 · 20 轮容量标定 · 衰减与内阻建模 · 证据链 · AI 日志分析与白名单调优 · Soft Glass 外观。骁龙通用（SM8750/SM8850/SM8350 已验证）。 · 开源地址：https://github.com/qiuyueai/moyao-scheduler
 action=action.sh
 webuiIcon=webroot/icon.png
 updateJson=
