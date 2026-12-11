@@ -1,72 +1,65 @@
 #!/system/bin/sh
-# 濹瑶调度 · CPU 调度控制（频率上限 / 调速器 / 模式）
-# 用法：
-#   sched.sh status                  当前各簇状态（JSON）
-#   sched.sh mode <powersave|balance|performance|fast>
-#   sched.sh set <policyN> <kHz>
-#   sched.sh gov <policyN> <governor>
-#   sched.sh reset                   恢复硬件默认上限
-#   sched.sh presets                 预设表（JSON）
+# 濹瑶调度 · 调度引擎（三档 + 自动场景）
+#   sched.sh status                         当前档位/各簇/前台应用
+#   sched.sh mode <daily|game|turbo>         切换档位
+#   sched.sh auto <on|off>                   前台自动切换
+#   sched.sh map <pkg> <daily|game|turbo>    为单个 App 指定档位
+#   sched.sh map-list                        查看映射
+#   sched.sh map-del <pkg>                   删除映射
+#   sched.sh tick                            供守护调用：检测前台并按映射切档
+#   sched.sh set <policyN> <kHz>             手动设单簇上限
+#   sched.sh gov <policyN> <governor>        调速器
+#   sched.sh reset                           恢复硬件默认
+#   sched.sh presets                         档位参数表
 MODDIR=${0%/*}
 . "$MODDIR/common.sh"
 ensure_dirs
 
 SCHED_STATE=$MY_DATA/sched.conf
+MAP_FILE=$MY_DATA/sched_map.conf
+SCENE_LOG=$MY_DATA/scene.log
+[ -f "$MAP_FILE" ] || : > "$MAP_FILE"
 
 soc_name() { soc_family; }
 
-# 取某簇的硬件上限与当前值
-read_cluster() {  # $1 policy dir
-    _d=$1
-    _name=$(basename "$_d")
-    _max=0; _cur=0; _gov=""
-    [ -r "$_d/cpuinfo_max_freq" ] && read -r _max < "$_d/cpuinfo_max_freq"
-    [ -r "$_d/scaling_cur_freq" ] && read -r _cur < "$_d/scaling_cur_freq"
-    [ -r "$_d/scaling_governor" ] && read -r _gov < "$_d/scaling_governor"
-    _max=$(numz "$_max"); _cur=$(numz "$_cur")
-    _avail=""
-    [ -r "$_d/scaling_available_frequencies" ] && read -r _avail < "$_d/scaling_available_frequencies"
-    _cpus=""
-    [ -r "$_d/affected_cpus" ] && read -r _cpus < "$_d/affected_cpus"
-    _cpus=${_cpus:-$(cat "$_d/related_cpus" 2>/dev/null)}
-    _lim=0
-    [ -r "$_d/scaling_max_freq" ] && read -r _lim < "$_d/scaling_max_freq"
-    _lim=$(numz "$_lim")
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$_name" "$_max" "$_cur" "$_gov" "$(printf '%s' "$_cpus" | tr ' ' ',')" "$_avail" "$_lim"
-}
-
-clusters_json() {
-    _first=1
-    for d in /sys/devices/system/cpu/cpufreq/policy*; do
-        [ -d "$d" ] || continue
-        read_cluster "$d" | {
-            IFS='	' read -r name max cur gov cpus avail lim
-            [ "$_first" = "1" ] || printf ','
-            printf '{"policy":"%s","hw_khz":%s,"limit_khz":%s,"cur_khz":%s,"gov":"%s","cpus":"%s","avail":"%s"}' \
-                "$name" "$(numz "$max")" "$(numz "$lim")" "$(numz "$cur")" "$(json_esc "$gov")" "$(json_esc "$cpus")" "$(json_esc "$avail")"
-        }
-        _first=0
-    done
-}
-
-current_mode() {
-    if [ -f "$SCHED_STATE" ]; then
-        sed -n 's/^mode=//p' "$SCHED_STATE" | tail -n1
-    fi
-}
-
-# 百分比预设：powersave / balance / performance / fast
-mode_pct() {
+# ---------------- 档位参数 ----------------
+# 输出三簇的目标百分比（policy0 policy4 policy7）
+pct_of_mode() {
     case "$1" in
-        powersave)   echo "65 70 70" ;;
-        balance)     echo "80 85 85" ;;
-        performance) echo "92 95 95" ;;
-        fast)        echo "100 100 100" ;;
-        *)           echo "80 85 85" ;;
+        daily) echo "100 58 60" ;;
+        game)  echo "100 87 81" ;;
+        turbo) echo "100 100 100" ;;
+        *)     echo "100 58 60" ;;
     esac
 }
 
-clamp_to_avail() {  # $1 policy dir  $2 target
+mode_cn() {
+    case "$1" in
+        daily) echo "日常省电" ;;
+        game)  echo "游戏性能" ;;
+        turbo) echo "火力全开" ;;
+        default) echo "系统默认" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# ---------------- 簇操作 ----------------
+read_cluster() {
+    _d=$1
+    R_NAME=$(basename "$_d")
+    R_HW=0; R_LIM=0; R_CUR=0; R_GOV=""; R_AVAIL=""; R_CPUS=""
+    [ -r "$_d/cpuinfo_max_freq" ] && read -r R_HW < "$_d/cpuinfo_max_freq" 2>/dev/null
+    [ -r "$_d/scaling_max_freq" ] && read -r R_LIM < "$_d/scaling_max_freq" 2>/dev/null
+    [ -r "$_d/scaling_cur_freq" ] && read -r R_CUR < "$_d/scaling_cur_freq" 2>/dev/null
+    [ -r "$_d/scaling_governor" ] && read -r R_GOV < "$_d/scaling_governor" 2>/dev/null
+    [ -r "$_d/scaling_available_frequencies" ] && read -r R_AVAIL < "$_d/scaling_available_frequencies" 2>/dev/null
+    [ -r "$_d/affected_cpus" ] && read -r R_CPUS < "$_d/affected_cpus" 2>/dev/null
+    R_HW=$(numz "$R_HW"); R_LIM=$(numz "$R_LIM"); R_CUR=$(numz "$R_CUR")
+    R_CPUS=$(printf '%s' "$R_CPUS" | tr ' ' ',')
+    return 0
+}
+
+clamp_to_avail() {
     _d=$1; _t=$2
     _av=""
     [ -r "$_d/scaling_available_frequencies" ] && read -r _av < "$_d/scaling_available_frequencies"
@@ -80,95 +73,223 @@ clamp_to_avail() {  # $1 policy dir  $2 target
     printf '%s' "$_best"
 }
 
-write_max() {  # $1 policy dir  $2 khz  → 输出 ok/fail
+write_max() {
     _d=$1; _v=$2
     _f=$_d/scaling_max_freq
     [ -e "$_f" ] || { echo fail; return; }
     chmod 0644 "$_f" 2>/dev/null
-    if printf '%s' "$_v" > "$_f" 2>/dev/null; then
-        echo ok
-    else
-        echo fail
-    fi
+    if printf '%s' "$_v" > "$_f" 2>/dev/null; then echo ok; else echo fail; fi
+}
+
+# ---------------- 状态 ----------------
+current_mode() { [ -f "$SCHED_STATE" ] && sed -n 's/^mode=//p' "$SCHED_STATE" | tail -n1; }
+current_auto() { [ -f "$SCHED_STATE" ] && sed -n 's/^auto=//p' "$SCHED_STATE" | tail -n1; }
+
+foreground_pkg() {
+    _fg=$(dumpsys activity activities 2>/dev/null | grep -m1 'ResumedActivity' | sed 's/.*u0 //;s/ .*//')
+    printf '%s' "${_fg%%/*}"
+}
+
+map_of() {
+    [ -z "$1" ] && return
+    sed -n "s/^$1=//p" "$MAP_FILE" 2>/dev/null | tail -n1
 }
 
 cmd_status() {
-    _snap=$(cat "$SCHED_STATE" 2>/dev/null | tr '\n' ' ')
-    _mode=$(current_mode)
-    # 冲突检测：default 模式下任一簇的 scaling_max_freq 低于 cpuinfo_max_freq，
-    # 说明有别的模块/系统在改写上限（如 hypercool 的 cpu_watch）
+    _mode=$(current_mode); [ -z "$_mode" ] && _mode=default
+    _auto=$(current_auto); [ -z "$_auto" ] && _auto=off
+    _fg=$(foreground_pkg)
     _conflict=false
-    if [ "$_mode" = "default" ] || [ -z "$_mode" ]; then
-        for d in /sys/devices/system/cpu/cpufreq/policy*; do
-            [ -d "$d" ] || continue
-            _hw=0; _mx=0
-            [ -r "$d/cpuinfo_max_freq" ] && read -r _hw < "$d/cpuinfo_max_freq"
-            [ -r "$d/scaling_max_freq" ] && read -r _mx < "$d/scaling_max_freq"
-            _hw=$(numz "$_hw"); _mx=$(numz "$_mx")
-            if [ "$_hw" -gt 0 ] && [ "$_mx" -gt 0 ] && [ "$_mx" -lt "$_hw" ]; then
-                _conflict=true; break
-            fi
-        done
-    fi
-    printf '{"soc":"%s","mode":"%s","conflict":%s,"clusters":[' "$(soc_name)" "$_mode" "$_conflict"
-    clusters_json
-    printf '],"state":"%s"}\n' "$(json_esc "$_snap")"
+    for d in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$d" ] || continue
+        _hw=0; _mx=0
+        [ -r "$d/cpuinfo_max_freq" ] && read -r _hw < "$d/cpuinfo_max_freq"
+        [ -r "$d/scaling_max_freq" ] && read -r _mx < "$d/scaling_max_freq"
+        _hw=$(numz "$_hw"); _mx=$(numz "$_mx")
+        if [ "$_mode" = "default" ] && [ "$_hw" -gt 0 ] && [ "$_mx" -gt 0 ] && [ "$_mx" -lt "$_hw" ]; then
+            _conflict=true; break
+        fi
+    done
+    printf '{"soc":"%s","mode":"%s","mode_cn":"%s","auto":"%s","foreground":"%s","conflict":%s,"clusters":[' \
+        "$(soc_name)" "$_mode" "$(mode_cn "$_mode")" "$_auto" "$(json_esc "$_fg")" "$_conflict"
+    _first=1
+    for d in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$d" ] || continue
+        read_cluster "$d"
+        [ "$_first" = "1" ] || printf ','
+        _first=0
+        printf '{"policy":"%s","hw_khz":%s,"limit_khz":%s,"cur_khz":%s,"gov":"%s","cpus":"%s","avail":"%s"}' \
+            "$R_NAME" "$R_HW" "$R_LIM" "$R_CUR" "$(json_esc "$R_GOV")" "$(json_esc "$R_CPUS")" "$(json_esc "$R_AVAIL")"
+    done
+    printf '],"map":'
+    cmd_map_list
+    printf '}\n'
 }
 
 cmd_presets() {
-    _soc=$(soc_name)
-    printf '{"soc":"%s","modes":[' "$_soc"
+    printf '{"soc":"%s","modes":[' "$(soc_name)"
     _first=1
-    for m in powersave balance performance fast; do
-        set -- $(mode_pct "$m")
+    for m in daily game turbo; do
+        set -- $(pct_of_mode "$m")
         [ "$_first" = "1" ] || printf ','
-        printf '{"mode":"%s","pct":[%s,%s,%s]}' "$m" "$1" "$2" "$3"
+        printf '{"mode":"%s","name":"%s","pct":[%s,%s,%s]}' "$m" "$(mode_cn "$m")" "$1" "$2" "$3"
         _first=0
     done
     printf ']}\n'
 }
 
-cmd_mode() {
+# ---------------- 应用档位 ----------------
+apply_mode() {
     _m=$1
-    case "$_m" in powersave|balance|performance|fast) ;; *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;; esac
-    set -- $(mode_pct "$_m")
+    case "$_m" in daily|game|turbo|default) ;; *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;; esac
+    if [ "$_m" = "default" ]; then
+        _n=0
+        for d in /sys/devices/system/cpu/cpufreq/policy*; do
+            [ -d "$d" ] || continue
+            _hw=0
+            [ -r "$d/cpuinfo_max_freq" ] && read -r _hw < "$d/cpuinfo_max_freq"
+            _hw=$(numz "$_hw")
+            [ "$_hw" -le 0 ] && continue
+            _v=$(clamp_to_avail "$d" "$_hw")
+            [ "$(write_max "$d" "$_v")" = "ok" ] && _n=$((_n+1))
+        done
+        _a=$(current_auto); [ -z "$_a" ] && _a=off
+        printf 'mode=default\nauto=%s\napplied_ts=%s\nok=%s\nfail=0\n' "$_a" "$(now_ts)" "$_n" > "$SCHED_STATE"
+        chmod 0644 "$SCHED_STATE" 2>/dev/null
+        sh "$MODDIR/evidence.sh" append sched_mode "mode=default ok=$_n" >/dev/null 2>&1
+        printf '{"ok":true,"mode":"default","mode_cn":"系统默认","applied":%s,"failed":0,"targets":{}}\n' "$_n"
+        return 0
+    fi
+    set -- $(pct_of_mode "$_m")
     _p1=$1; _p2=$2; _p3=$3
-    _ok=0; _fail=0; _n=0
-    _actions=""
+    _ok=0; _fail=0; _blocked=0; _n=0; _targets=""
     for d in /sys/devices/system/cpu/cpufreq/policy*; do
         [ -d "$d" ] || continue
         _n=$((_n+1))
-        case "$_n" in
-            1) _p=$_p1 ;;
-            2) _p=$_p2 ;;
-            *) _p=$_p3 ;;
-        esac
-        _max=0
-        [ -r "$d/cpuinfo_max_freq" ] && read -r _max < "$d/cpuinfo_max_freq"
-        _max=$(numz "$_max")
-        [ "$_max" -le 0 ] && continue
-        _target=$(( _max * _p / 100 ))
-        _target=$(clamp_to_avail "$d" "$_target")
-        _name=$(basename "$d")
-        if [ "$(write_max "$d" "$_target")" = "ok" ]; then
-            _ok=$((_ok+1))
-            _actions="$_actions${_actions:+,}\"$_name=$_target\""
+        case "$_n" in 1) _p=$_p1 ;; 2) _p=$_p2 ;; *) _p=$_p3 ;; esac
+        _hw=0
+        [ -r "$d/cpuinfo_max_freq" ] && read -r _hw < "$d/cpuinfo_max_freq"
+        _hw=$(numz "$_hw")
+        [ "$_hw" -le 0 ] && continue
+        _t=$((_hw * _p / 100))
+        _t=$(clamp_to_avail "$d" "$_t")
+        _nm=$(basename "$d")
+        if [ "$(write_max "$d" "$_t")" = "ok" ]; then
+            # 读回校验：被其它模块（如 hypercool 的 cpu_watch）压制时会小于目标
+            _act=0
+            [ -r "$d/scaling_max_freq" ] && read -r _act < "$d/scaling_max_freq" 2>/dev/null
+            _act=$(numz "$_act")
+            if [ "$_act" -lt "$_t" ]; then
+                _blocked=$((_blocked+1))
+                _targets="$_targets${_targets:+,}\"$_nm\":{\"want\":$_t,\"actual\":$_act,\"blocked\":true}"
+            else
+                _ok=$((_ok+1))
+                _targets="$_targets${_targets:+,}\"$_nm\":{\"want\":$_t,\"actual\":$_act,\"blocked\":false}"
+            fi
         else
             _fail=$((_fail+1))
         fi
     done
-    mkdir -p "$MY_DATA" 2>/dev/null
-    cat > "$SCHED_STATE" << EOF
-mode=$_m
-applied_ts=$(now_ts)
-ok=$_ok
-fail=$_fail
-EOF
+    _a=$(current_auto); [ -z "$_a" ] && _a=off
+    printf 'mode=%s\nauto=%s\napplied_ts=%s\nok=%s\nfail=%s\n' "$_m" "$_a" "$(now_ts)" "$_ok" "$_fail" > "$SCHED_STATE"
     chmod 0644 "$SCHED_STATE" 2>/dev/null
     sh "$MODDIR/evidence.sh" append sched_mode "mode=$_m ok=$_ok fail=$_fail" >/dev/null 2>&1
-    printf '{"ok":true,"mode":"%s","applied":%s,"failed":%s,"targets":[%s]}\n' "$_m" "$_ok" "$_fail" "$_actions"
+    printf '{"ok":true,"mode":"%s","mode_cn":"%s","applied":%s,"failed":%s,"blocked":%s,"targets":{%s}}\n' \
+        "$_m" "$(mode_cn "$_m")" "$_ok" "$_fail" "${_blocked:-0}" "$_targets"
 }
 
+cmd_mode() {
+    _want=$1
+    [ -z "$_want" ] && { echo '{"ok":false,"err":"usage"}'; return 1; }
+    _a=$(current_auto); [ -z "$_a" ] && _a=off
+    apply_mode "$_want" > /dev/null
+    sed -i "s/^auto=.*/auto=$_a/" "$SCHED_STATE" 2>/dev/null
+    printf '{"ok":true,"mode":"%s","mode_cn":"%s","auto":"%s"}\n' "$_want" "$(mode_cn "$_want")" "$_a"
+}
+
+cmd_auto() {
+    _v=$1
+    case "$_v" in on|off) ;; *) echo '{"ok":false,"err":"usage"}'; return 1 ;; esac
+    _m=$(current_mode); [ -z "$_m" ] && _m=daily
+    cat > "$SCHED_STATE" << EOF
+mode=$_m
+auto=$_v
+applied_ts=$(now_ts)
+ok=0
+fail=0
+EOF
+    chmod 0644 "$SCHED_STATE" 2>/dev/null
+    sh "$MODDIR/evidence.sh" append sched_auto "$_v" >/dev/null 2>&1
+    printf '{"ok":true,"auto":"%s","mode":"%s"}\n' "$_v" "$_m"
+}
+
+cmd_map() {
+    _p=$1; _m=$2
+    [ -z "$_p" ] || [ -z "$_m" ] && { echo '{"ok":false,"err":"usage"}'; return 1; }
+    case "$_m" in daily|game|turbo) ;; *) echo '{"ok":false,"err":"bad_mode"}'; return 1 ;; esac
+    grep -v "^$_p=" "$MAP_FILE" > "$MAP_FILE.tmp" 2>/dev/null
+    printf '%s=%s\n' "$_p" "$_m" >> "$MAP_FILE.tmp"
+    mv -f "$MAP_FILE.tmp" "$MAP_FILE" 2>/dev/null
+    printf '{"ok":true,"pkg":"%s","mode":"%s"}\n' "$_p" "$_m"
+}
+
+cmd_map_del() {
+    _p=$1
+    [ -z "$_p" ] && { echo '{"ok":false,"err":"usage"}'; return 1; }
+    grep -v "^$_p=" "$MAP_FILE" > "$MAP_FILE.tmp" 2>/dev/null
+    mv -f "$MAP_FILE.tmp" "$MAP_FILE" 2>/dev/null
+    printf '{"ok":true,"deleted":"%s"}\n' "$_p"
+}
+
+cmd_map_list() {
+    _first=1
+    printf '['
+    while IFS='=' read -r p m; do
+        [ -z "$p" ] && continue
+        [ "$_first" = "1" ] || printf ','
+        _first=0
+        printf '{"pkg":"%s","mode":"%s"}' "$p" "$m"
+    done < "$MAP_FILE"
+    printf ']'
+}
+
+# ---------------- 场景 tick（守护周期调用） ----------------
+cmd_tick() {
+    _auto=$(current_auto)
+    [ "$_auto" = "on" ] || { echo '{"ok":true,"skipped":"auto_off"}'; return 0; }
+    _fg=$(foreground_pkg)
+    [ -z "$_fg" ] && { echo '{"ok":true,"skipped":"no_fg"}'; return 0; }
+    _target=$(map_of "$_fg")
+    if [ -z "$_target" ]; then
+        case "$_fg" in
+            *tmgp*|*mihoyo*|*Phigros*|*netease.dwrg*|*.games.*|*supercell*|*riot*|*taptap*) _target=game ;;
+            *) _target=daily ;;
+        esac
+    fi
+    _cur=$(current_mode); [ -z "$_cur" ] && _cur=default
+    if [ "$_target" = "$_cur" ]; then
+        rm -f "$MY_DATA/.scene_pending" 2>/dev/null
+        echo "{\"ok\":true,\"fg\":\"$(json_esc "$_fg")\",\"mode\":\"$_cur\",\"action\":\"keep\"}"
+        return 0
+    fi
+    _pend=$MY_DATA/.scene_pending
+    _prev=""
+    [ -f "$_pend" ] && read -r _prev < "$_pend" 2>/dev/null
+    if [ "$_prev" != "$_target" ]; then
+        printf '%s' "$_target" > "$_pend"
+        printf '{"ok":true,"fg":"%s","mode":"%s","target":"%s","action":"pend"}\n' \
+            "$(json_esc "$_fg")" "$_cur" "$_target"
+        return 0
+    fi
+    rm -f "$_pend" 2>/dev/null
+    apply_mode "$_target" > /dev/null
+    sed -i "s/^auto=.*/auto=on/" "$SCHED_STATE" 2>/dev/null
+    printf '{"ts":%s,"fg":"%s","from":"%s","to":"%s"}\n' "$(now_ts)" "$(json_esc "$_fg")" "$_cur" "$_target" >> "$SCENE_LOG" 2>/dev/null
+    printf '{"ok":true,"fg":"%s","from":"%s","mode":"%s","action":"switch"}\n' \
+        "$(json_esc "$_fg")" "$_cur" "$_target"
+}
+
+# ---------------- 手动控制 ----------------
 cmd_set() {
     _pol=$1; _khz=$2
     [ -z "$_pol" ] || [ -z "$_khz" ] && { echo '{"ok":false,"err":"usage"}'; return 1; }
@@ -176,8 +297,7 @@ cmd_set() {
     [ -d "$_d" ] || _d=$_pol
     [ -d "$_d" ] || { echo '{"ok":false,"err":"no_policy"}'; return 1; }
     _v=$(clamp_to_avail "$_d" "$_khz")
-    _r=$(write_max "$_d" "$_v")
-    if [ "$_r" = "ok" ]; then
+    if [ "$(write_max "$_d" "$_v")" = "ok" ]; then
         echo "{\"ok\":true,\"policy\":\"$_pol\",\"set_khz\":$_v}"
         sh "$MODDIR/evidence.sh" append sched_set "$_pol=$_v" >/dev/null 2>&1
     else
@@ -195,7 +315,7 @@ cmd_gov() {
     if printf '%s' "$_gov" > "$_f" 2>/dev/null; then
         echo "{\"ok\":true,\"policy\":\"$_pol\",\"gov\":\"$_gov\"}"
     else
-        echo "{\"ok\":false,\"err\":\"write_failed\"}"
+        echo '{"ok":false,"err":"write_failed"}'
     fi
 }
 
@@ -203,30 +323,37 @@ cmd_reset() {
     _n=0
     for d in /sys/devices/system/cpu/cpufreq/policy*; do
         [ -d "$d" ] || continue
-        _max=0
-        [ -r "$d/cpuinfo_max_freq" ] && read -r _max < "$d/cpuinfo_max_freq"
-        _max=$(numz "$_max")
-        [ "$_max" -le 0 ] && continue
-        # hardware max 可能不在 scaling_available_frequencies 里，写之前先 clamp
-        _v=$(clamp_to_avail "$d" "$_max")
+        _hw=0
+        [ -r "$d/cpuinfo_max_freq" ] && read -r _hw < "$d/cpuinfo_max_freq"
+        _hw=$(numz "$_hw")
+        [ "$_hw" -le 0 ] && continue
+        _v=$(clamp_to_avail "$d" "$_hw")
         [ "$(write_max "$d" "$_v")" = "ok" ] && _n=$((_n+1))
     done
+    _a=$(current_auto); [ -z "$_a" ] && _a=off
     cat > "$SCHED_STATE" << EOF
 mode=default
+auto=$_a
 applied_ts=$(now_ts)
 ok=$_n
 fail=0
 EOF
+    chmod 0644 "$SCHED_STATE" 2>/dev/null
     sh "$MODDIR/evidence.sh" append sched_reset "restored=$_n" >/dev/null 2>&1
     printf '{"ok":true,"restored":%s}\n' "$_n"
 }
 
 case "$1" in
-    status)  cmd_status ;;
-    presets) cmd_presets ;;
-    mode)    shift; cmd_mode "$1" ;;
-    set)     shift; cmd_set "$1" "$2" ;;
-    gov)     shift; cmd_gov "$1" "$2" ;;
-    reset)   cmd_reset ;;
-    *)       cmd_status ;;
+    status)   cmd_status ;;
+    presets)  cmd_presets ;;
+    mode)     shift; cmd_mode "$1" ;;
+    auto)     shift; cmd_auto "$1" ;;
+    map)      shift; cmd_map "$1" "$2" ;;
+    map-del)  shift; cmd_map_del "$1" ;;
+    map-list) cmd_map_list ;;
+    tick)     cmd_tick ;;
+    set)      shift; cmd_set "$1" "$2" ;;
+    gov)      shift; cmd_gov "$1" "$2" ;;
+    reset)    cmd_reset ;;
+    *)        cmd_status ;;
 esac
