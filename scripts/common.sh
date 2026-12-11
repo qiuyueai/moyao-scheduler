@@ -89,12 +89,66 @@ lock_release() { rm -rf "$MY_DATA/.lock_$1" 2>/dev/null; }
 now_ts() { date +%s; }
 today()  { date +%Y%m%d; }
 hour_tag() { date +%Y%m%d_%H; }
-json_esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' | tr -d '\r\n'; }
+json_esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e 's/\r/\\r/g' | awk 'BEGIN{ORS=""} { if (NR>1) printf "\\n"; printf "%s", $0 }'; }
 have() { command -v "$1" >/dev/null 2>&1; }
 num_or() { case "$1" in ''|*[!0-9-]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
-numz() { case "$1" in ''|*[!0-9-]*) printf '0' ;; *) printf '%s' "$1" ;; esac; }
+numz() {
+    case "$1" in
+        '')       printf '0' ;;
+        -[0-9]*)  case "${1#-}" in *[!0-9]*) printf '0' ;; *) printf '%s' "$1" ;; esac ;;
+        *[!0-9]*) printf '0' ;;
+        *)        printf '%s' "$1" ;;
+    esac
+}
 
 # ---------------- 电池节点 ----------------
+# ---------------- 电芯数识别（串并联，影响能量与电压归一）----------------
+# 依据优先级：手动配置 > voltage_max_design > 当前电压量级 > 默认 1
+# 本机实测：MIX4 为 2S 串联，满电 8.7~8.8V，单芯 4.35~4.4V
+detect_cells() {
+    # 全部使用 dcv_ 前缀的局部变量，避免覆盖调用方的 _f（日志路径）等全局名
+    # 1) 手动配置（用户纠正）优先
+    dcv_m=$(cfg_get BATT_CELLS "auto")
+    case "$dcv_m" in
+        1|2|3) printf '%s' "$dcv_m"; return 0 ;;
+    esac
+
+    dcv_dirs=$(batt_dirs)
+    [ -z "$dcv_dirs" ] && { printf '1'; return 1; }
+    set -- $dcv_dirs
+    dcv_d=$1
+    dcv_s=$(detect_unit_scale "$dcv_d")
+
+    # 2) voltage_max_design（满电设计电压），最可靠
+    dcv_vmax=0
+    for dcv_vf in voltage_max_design voltage_max; do
+        [ -r "$dcv_d/$dcv_vf" ] || continue
+        dcv_x=$(read_unit "$dcv_d" "$dcv_vf" volt "$dcv_s")
+        [ -n "$dcv_x" ] && dcv_vmax=$dcv_x && break
+    done
+    if [ "$dcv_vmax" -gt 0 ] 2>/dev/null; then
+        if   [ "$dcv_vmax" -le 5000000 ]; then printf '1'; return 0
+        elif [ "$dcv_vmax" -le 9500000 ]; then printf '2'; return 0
+        else printf '3'; return 0
+        fi
+    fi
+
+    # 3) 当前电压量级兜底
+    dcv_v=$(read_unit "$dcv_d" voltage_now volt "$dcv_s")
+    [ -z "$dcv_v" ] && { printf '1'; return 1; }
+    if   [ "$dcv_v" -le 5000000 ]; then printf '1'
+    elif [ "$dcv_v" -le 9500000 ]; then printf '2'
+    else printf '3'
+    fi
+}
+
+# 电压合理性：单芯归一后应在 3.0~4.5V
+cells_volt_ok() {  # $1=voltage_uv $2=cells
+    _cv=0
+    [ "${2:-0}" -gt 0 ] 2>/dev/null && _cv=$(( $1 / $2 ))
+    [ "$_cv" -ge 3000000 ] && [ "$_cv" -le 4500000 ]
+}
+
 batt_dirs() {
     _base=/sys/class/power_supply
     [ -d "$_base" ] || return 0
@@ -130,7 +184,9 @@ read_unit_v() {
     _n=$1; _k=$2; _s=$3
     RV=""
     [ -r "$_n" ] || return 1
-    read -r _v < "$_n" 2>/dev/null || return 1
+    # 不用 read：EOF 且无换行时 read 返回非 0 但值已赋好，会被误判成读失败
+    _v=$(cat "$_n" 2>/dev/null)
+    _v=$(printf '%s' "$_v" | tr -d ' \t\r\n')
     _v=${_v#"${_v%%[![:space:]]*}"}
     _v=${_v%%[[:space:]]*}
     case "$_v" in ''|*[!0-9-]*) return 1 ;; esac
@@ -207,8 +263,15 @@ batt_snapshot() {
     _soc=$(numz "$_soc")
     _curr=$((_curr_raw * _sign))
 
-    _cells=1
-    [ "$_volt" -gt 6000000 ] && _cells=2
+    _cells=$(detect_cells)
+    [ -z "$_cells" ] && _cells=1
+    # 电压与本电芯数不匹配时，回退到按电压量级判断
+    if ! cells_volt_ok "$_volt" "$_cells"; then
+        if   [ "$_volt" -le 5000000 ]; then _cells=1
+        elif [ "$_volt" -le 9500000 ]; then _cells=2
+        else _cells=3
+        fi
+    fi
 
     _pwr=$(( (_volt / 1000) * (_curr / 1000) ))
 
@@ -344,30 +407,85 @@ fmt_ma()  { awk -v v="$1" 'BEGIN{printf "%.1f", v/1000}'; }
 
 # 芯片型号映射（用于能力提示与调优预设）
 soc_family() {
+    # 多源读取：不同 ROM 给出的 prop 差异很大，逐级兜底
     _m=$(getprop ro.soc.model 2>/dev/null | tr 'A-Z' 'a-z')
     _p=$(getprop ro.board.platform 2>/dev/null | tr 'A-Z' 'a-z')
-    case "$_m-$_p" in
-        sm8750-sun|sm8750p-sun)   echo "8E";;
-        sm8850-canoe|sm8850p-canoe) echo "8E5";;
-        sm8650-*|sm8650p-*)       echo "8G3";;
-        sm8550-*|sm8550p-*)       echo "8G2";;
-        sm8475-*)                 echo "8+Gen1";;
-        sm8450-*)                 echo "8Gen1";;
-        sm8350-*|lahaina)
-            # SM8350 = 888（X1 2.84GHz），SM8350-AC = 888+（X1 2.995GHz）
+    _h=$(getprop ro.hardware 2>/dev/null | tr 'A-Z' 'a-z')
+    _b=$(getprop ro.product.board 2>/dev/null | tr 'A-Z' 'a-z')
+    _c=$(getprop ro.chipname 2>/dev/null | tr 'A-Z' 'a-z')
+    _ci=$(grep -m1 -i '^Hardware' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | tr -d ' ' | tr 'A-Z' 'a-z')
+
+    # 先用 ro.soc.model 精确匹配（最可靠，不受其他 prop 残留干扰）
+    case "$_m" in
+        sm8750*) echo "8E"; return ;;
+        sm8850*) echo "8E5"; return ;;
+        sm8650*) echo "8G3"; return ;;
+        sm8550*) echo "8G2"; return ;;
+        sm8475*) echo "8+Gen1"; return ;;
+        sm8450*) echo "8Gen1"; return ;;
+        sm8250*) echo "865"; return ;;
+        sm8150*) echo "855"; return ;;
+        sdm845*) echo "845"; return ;;
+        msm8998*) echo "835"; return ;;
+        sm7750*|sm7550*) echo "7Gen3"; return ;;
+        sm7475*) echo "7+Gen2"; return ;;
+        sm7450*) echo "7Gen1"; return ;;
+        sm7350*|sm7325*) echo "778G"; return ;;
+        sm6375*) echo "695"; return ;;
+    esac
+
+    # 把几个来源拼成一个串，用通配匹配（避免漏判）
+    _all="$_m-$_p-$_h-$_b-$_c-$_ci"
+
+    case "$_all" in
+        # ---- 8 系（新到旧）----
+        *sm8750*|*sun*)                 echo "8E";  return ;;
+        *sm8850*|*canoe*)               echo "8E5"; return ;;
+        *sm8650*|*pineapple*)           echo "8G3"; return ;;
+        *sm8550*|*kalama*)              echo "8G2"; return ;;
+        *sm8475*|*cape*)                echo "8+Gen1"; return ;;
+        *sm8450*|*taro*)                echo "8Gen1"; return ;;
+        *sm8350*|*lahaina*)
+            # SM8350 = 888（X1 2.84GHz）；SM8350-AC = 888+（X1 2.995GHz）
             _top=0
-            for _d in /sys/devices/system/cpu/cpufreq/policy*; do
-                [ -r "$_d/cpuinfo_max_freq" ] || continue
-                read -r _f < "$_d/cpuinfo_max_freq" 2>/dev/null
-                _f=$(numz "$_f")
-                [ "$_f" -gt "$_top" ] && _top=$_f
+            for _sd in /sys/devices/system/cpu/cpufreq/policy*; do
+                [ -r "$_sd/cpuinfo_max_freq" ] || continue
+                _sf=$(numz "$(cat "$_sd/cpuinfo_max_freq" 2>/dev/null)")
+                [ "$_sf" -gt "$_top" ] && _top=$_sf
             done
             if [ "$_top" -ge 2900000 ]; then echo "888+"; else echo "888"; fi
-            ;;
-        sm8250-*|kona)            echo "865";;
-        sm8150-*)                 echo "855";;
-        *)                        echo "snapdragon-generic";;
+            return ;;
+        # ---- 7 系 ----
+        *sm7750*|*parrot*)              echo "7Gen3"; return ;;
+        *sm7550*|*crow*)                echo "7Gen3"; return ;;
+        *sm7475*|*kalama7*)             echo "7+Gen2"; return ;;
+        *sm7450*|*dipper*)              echo "7Gen1"; return ;;
+        *sm7350*|*yupik*)               echo "778G"; return ;;
+        *sm7325*|*sc7280*|*yupik*)      echo "778G"; return ;;
+        # ---- 8 系（更早）----
+        *sm8250*|*kona*)                echo "865"; return ;;
+        *sm8150*|*sm8150*)              echo "855"; return ;;
+        *sdm845*|*sdm845*)              echo "845"; return ;;
+        *sdm835*|*msm8998*)             echo "835"; return ;;
+        # ---- 6/4 系 ----
+        *sm7150*|*sm6150*)              echo "6/7系"; return ;;
+        *sm6375*|*holi*)                echo "695"; return ;;
+        *msm8953*|*sdm660*)             echo "660/625"; return ;;
     esac
+
+    # 兜底：用核心数 + 顶频做粗略判断
+    _top=0
+    for _sd in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -r "$_sd/cpuinfo_max_freq" ] || continue
+        _sf=$(numz "$(cat "$_sd/cpuinfo_max_freq" 2>/dev/null)")
+        [ "$_sf" -gt "$_top" ] && _top=$_sf
+    done
+    _nc=$(grep -c ^processor /proc/cpuinfo 2>/dev/null); _nc=${_nc:-0}
+    if [ "$_top" -ge 2600000 ] 2>/dev/null; then echo "骁龙 8 系（推测）"
+    elif [ "$_top" -ge 2000000 ] 2>/dev/null; then echo "骁龙 7 系（推测）"
+    elif [ "$_top" -gt 0 ] 2>/dev/null; then echo "骁龙（${_nc}核 ${_top}kHz）"
+    else echo "snapdragon-generic"
+    fi
 }
 
 # ---------------- 机型识别库 ----------------
