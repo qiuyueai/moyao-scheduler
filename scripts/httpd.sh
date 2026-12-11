@@ -39,14 +39,20 @@ echo "Cache-Control: no-store"
 echo ""
 
 dec() {
-    printf '%s' "$1" | sed -e 's/%20/ /g' -e 's/%26/\&/g' -e 's/%3D/=/g' -e 's/%2F/\//g' \
-        -e 's/%2E/./g' -e 's/%3A/:/g' -e 's/%7C/|/g' -e 's/%28/(/g' -e 's/%29/)/g'
+    printf '%s' "$1" | sed -e 's/+/ /g' -e 's/%20/ /g' -e 's/%26/\&/g' -e 's/%3D/=/g' \
+        -e 's/%2F/\//g' -e 's/%2E/./g' -e 's/%3A/:/g' -e 's/%7C/|/g' -e 's/%28/(/g' \
+        -e 's/%29/)/g' -e 's/%2D/-/g' -e 's/%5F/_/g' -e 's/%2C/,/g' -e 's/%5B/[/g' -e 's/%5D/]/g'
 }
 
 QS=${QUERY_STRING:-}
-TOK=$(printf '%s' "$QS" | sed -n 's/.*[&?]*t=\([A-Za-z0-9]*\).*/\1/p')
-CMD=$(printf '%s' "$QS" | sed -n 's/^[^?]*?*cmd=//p' | sed 's/&t=.*//')
+# token：t= 后面的值
+TOK=$(printf '%s' "$QS" | sed -n 's/.*[&?]t=\([^&]*\).*/\1/p')
+TOK=$(dec "$TOK")
+# 命令：cmd= 之后、&t= 之前
+CMD=$(printf '%s' "$QS" | sed -n 's/.*cmd=\([^&]*\).*/\1/p')
 CMD=$(dec "$CMD")
+CMD=$(printf '%s' "$CMD" | sed 's/[[:space:]]*$//')
+[ -z "$CMD" ] && CMD=$(printf '%s' "$QS" | sed 's/^cmd=//;s/&.*//' | dec)
 
 printf '%s %s\n' "$(date +%H:%M:%S)" "$CMD" >> /data/adb/moyao_scheduler/httpd_req.log 2>/dev/null
 WANT=$(cat /data/adb/moyao_scheduler/www/token 2>/dev/null)
