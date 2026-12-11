@@ -376,7 +376,8 @@ device_name() {
     _b=$(getprop ro.product.brand 2>/dev/null)
     case "$_m" in
         # 小米 / 红米
-        2106118C|M2011K2C|M2012K11I|2107119DC) echo "小米 11" ;;
+        2106118C) echo "小米 MIX 4" ;;
+        M2011K2C|M2012K11I|2107119DC) echo "小米 11" ;;
         M2012K11AC) echo "Redmi K40" ;;
         M2102J20SG) echo "Redmi K40 游戏增强版" ;;
         2201123C|2201122C) echo "小米 12" ;;
@@ -409,8 +410,8 @@ device_name() {
 # 机型常用参数（充电功率/屏幕/电池标称能量），未知机型给通用值
 device_spec() {
     case "$(getprop ro.product.model 2>/dev/null)" in
-        2106118C|M2011K2C|M2012K11I|2107119DC)
-            echo '{"screen":"3200x1440","refresh":"120","batt_mah":4600,"energy_wh":17.4,"charge_w":"55","release":"2020-12"}' ;;
+        2106118C)
+            echo '{"screen":"2400x1080","refresh":"120","batt_mah":4500,"energy_wh":17.4,"charge_w":"120","release":"2021-08","soc":"888+"}' ;;
         M2012K11AC|M2102J20SG)
             echo '{"screen":"2400x1080","refresh":"120","batt_mah":4520,"energy_wh":17.4,"charge_w":"33","release":"2021-03"}' ;;
         2211133C)
