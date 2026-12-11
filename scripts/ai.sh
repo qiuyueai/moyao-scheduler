@@ -200,6 +200,136 @@ cmd_analyze() {
     return 0
 }
 
+# ---------------- AI 厂商预选 ----------------
+# 格式：id|名称|chat 端点|models 端点|预设模型(逗号分隔)
+VENDORS='deepseek|DeepSeek|https://api.deepseek.com/v1/chat/completions|https://api.deepseek.com/v1/models|deepseek-chat,deepseek-reasoner
+openai|OpenAI|https://api.openai.com/v1/chat/completions|https://api.openai.com/v1/models|gpt-4o-mini,gpt-4o,gpt-4.1-mini
+zhipu|智谱 GLM|https://open.bigmodel.cn/api/paas/v4/chat/completions|https://open.bigmodel.cn/api/paas/v4/models|glm-4-flash,glm-4-plus,glm-4-air
+qwen|通义千问|https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions|https://dashscope.aliyuncs.com/compatible-mode/v1/models|qwen-turbo,qwen-plus,qwen-max
+moonshot|月之暗面|https://api.moonshot.cn/v1/chat/completions|https://api.moonshot.cn/v1/models|moonshot-v1-8k,moonshot-v1-32k
+siliconflow|硅基流动|https://api.siliconflow.cn/v1/chat/completions|https://api.siliconflow.cn/v1/models|Qwen/Qwen2.5-7B-Instruct
+ollama|本地 Ollama|http://127.0.0.1:11434/v1/chat/completions|http://127.0.0.1:11434/v1/models|qwen2.5:7b
+custom|自定义||||'
+
+vendor_field() {  # $1=id  $2=字段序号(2=name 3=chat 4=models 5=presets)
+    printf '%s\n' "$VENDORS" | while IFS='|' read -r _id _nm _ch _md _ps; do
+        [ "$_id" = "$1" ] || continue
+        case "$2" in
+            2) printf '%s' "$_nm" ;;
+            3) printf '%s' "$_ch" ;;
+            4) printf '%s' "$_md" ;;
+            5) printf '%s' "$_ps" ;;
+        esac
+        break
+    done
+}
+
+cmd_vendor() {
+    case "$1" in
+        list)
+            _cur=$(cfg_get AI_VENDOR "deepseek")
+            printf '{"ok":true,"current":"%s","vendors":[' "$(json_esc "$_cur")"
+            _first=1
+            printf '%s\n' "$VENDORS" | while IFS='|' read -r _id _nm _ch _md _ps; do
+                [ -z "$_id" ] && continue
+                [ "$_first" = "1" ] || printf ','
+                _first=0
+                printf '{"id":"%s","name":"%s","endpoint":"%s","models_endpoint":"%s","presets":"%s"}' \
+                    "$_id" "$(json_esc "$_nm")" "$(json_esc "$_ch")" "$(json_esc "$_md")" "$(json_esc "$_ps")"
+            done
+            printf ']}\n' ;;
+        set)
+            _id=$2
+            _ch=$(vendor_field "$_id" 3)
+            [ -z "$_ch" ] && { echo '{"ok":false,"err":"unknown_vendor"}'; return 1; }
+            cfg_set AI_VENDOR "$_id"
+            cfg_set AI_ENDPOINT "$_ch"
+            _ps=$(vendor_field "$_id" 5)
+            _m=$(printf '%s' "$_ps" | cut -d, -f1)
+            [ -n "$_m" ] && cfg_set AI_MODEL "$_m"
+            printf '{"ok":true,"vendor":"%s","endpoint":"%s","model":"%s"}\n' "$_id" "$(json_esc "$_ch")" "$(json_esc "$_m")" ;;
+        *)
+            _cur=$(cfg_get AI_VENDOR "deepseek")
+            printf '{"ok":true,"current":"%s","endpoint":"%s","model":"%s"}\n' \
+                "$(json_esc "$_cur")" "$(json_esc "$(cfg_get AI_ENDPOINT "")")" "$(json_esc "$(cfg_get AI_MODEL "")")" ;;
+    esac
+}
+
+# ---------------- 模型列表（受开关控制） ----------------
+cmd_fetch_models() {
+    case "$1" in
+        on)  cfg_set AI_FETCH_MODELS 1; echo '{"ok":true,"fetch_models":true}' ;;
+        off) cfg_set AI_FETCH_MODELS 0; echo '{"ok":true,"fetch_models":false}' ;;
+        *)
+            _v=$(cfg_get AI_FETCH_MODELS 1)
+            printf '{"ok":true,"fetch_models":%s}\n' "$([ "$_v" = "1" ] && echo true || echo false)" ;;
+    esac
+}
+
+cmd_models() {
+    _refresh=$1
+    _vendor=$(cfg_get AI_VENDOR "deepseek")
+    _fetch=$(cfg_get AI_FETCH_MODELS 1)
+    _presets=$(vendor_field "$_vendor" 5)
+    [ -z "$_presets" ] && _presets=$(cfg_get AI_MODEL "")
+
+    # 开关关闭 → 只返回预设
+    if [ "$_fetch" != "1" ] && [ "$_refresh" != "--refresh" ]; then
+        printf '{"ok":true,"source":"preset","vendor":"%s","models":[' "$(json_esc "$_vendor")"
+        _f=1
+        printf '%s' "$_presets" | tr ',' '\n' | while read -r m; do
+            [ -z "$m" ] && continue
+            [ "$_f" = "1" ] || printf ','
+            _f=0
+            printf '"%s"' "$(json_esc "$m")"
+        done
+        printf ']}\n'
+        return 0
+    fi
+
+    # 拉取厂商模型列表
+    _md=$(vendor_field "$_vendor" 4)
+    if [ -z "$_md" ]; then
+        printf '{"ok":true,"source":"preset","vendor":"%s","models":[' "$(json_esc "$_vendor")"
+        _f=1
+        printf '%s' "$_presets" | tr ',' '\n' | while read -r m; do
+            [ -z "$m" ] && continue
+            [ "$_f" = "1" ] || printf ','
+            _f=0
+            printf '"%s"' "$(json_esc "$m")"
+        done
+        printf '],"note":"no_models_endpoint"}\n'
+        return 0
+    fi
+    _key=$(read_key)
+    _out=$MY_DATA/.models.json
+    if have curl; then
+        curl -s -m 20 -H "Authorization: Bearer $_key" "$_md" > "$_out" 2>/dev/null
+    elif have wget; then
+        wget -q -O "$_out" -T 20 --header "Authorization: Bearer $_key" "$_md" 2>/dev/null
+    fi
+    if [ ! -s "$_out" ]; then
+        printf '{"ok":false,"err":"fetch_failed","vendor":"%s","endpoint":"%s"}\n' "$(json_esc "$_vendor")" "$(json_esc "$_md")"
+        return 1
+    fi
+    # 从 {"data":[{"id":"xxx"},...]} 里抠 id
+    _ids=$(tr ',' '\n' < "$_out" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -50)
+    rm -f "$_out" 2>/dev/null
+    if [ -z "$_ids" ]; then
+        printf '{"ok":false,"err":"no_models_parsed","vendor":"%s"}\n' "$(json_esc "$_vendor")"
+        return 1
+    fi
+    printf '{"ok":true,"source":"api","vendor":"%s","models":[' "$(json_esc "$_vendor")"
+    _f=1
+    printf '%s\n' "$_ids" | while read -r m; do
+        [ -z "$m" ] && continue
+        [ "$_f" = "1" ] || printf ','
+        _f=0
+        printf '"%s"' "$(json_esc "$m")"
+    done
+    printf ']}\n'
+}
+
 cmd_key() {
     # 用法：ai key <value> | ai key set <value> | ai key setb64 <b64> | ai key clear | ai key status
     case "$1" in
@@ -329,6 +459,9 @@ case "$1" in
     analyze) shift; cmd_analyze "$@" ;;
     test)    cmd_test ;;
     key)     shift; cmd_key "$@" ;;
+    vendor)  shift; cmd_vendor "$@" ;;
+    models)  shift; cmd_models "$@" ;;
+    fetch-models) shift; cmd_fetch_models "$@" ;;
     history) shift; cmd_history "$@" ;;
     *) echo "usage: ai.sh prompt|analyze|test|key|history" ;;
 esac
